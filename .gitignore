@@ -1,0 +1,25 @@
+# Node / Expo
+node_modules/
+.expo/
+.expo-shared/
+dist/
+web-build/
+
+# Android / iOS build artifacts
+android/.gradle/
+android/app/build/
+android/build/
+*.keystore
+ios/build/
+
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Env secrets (ya existe en el repo pero por las dudas no lo pisamos)
