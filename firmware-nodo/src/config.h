@@ -6,8 +6,16 @@
 #define PIN_SCL 4
 constexpr int MPU_ADDR = 0x68;
 
+// --- Identidad del nodo (sistema bilateral: izquierdo / derecho) ---
+// Mismo firmware para los dos nodos: antes de flashear el segundo nodo,
+// cambiar esta línea a "DER" y volver a compilar/subir. El nodo original
+// (protoboard / PoC ya validada) queda como "IZQ" por defecto.
+#define NODE_SIDE "IZQ"  // "IZQ" o "DER"
+
 // --- Configuración de Conectividad (BLE) ---
-#define TARGET_DEVICE_NAME  "TFG_Impacto_MTSS"
+// El nombre anunciado lleva el sufijo de lado (ej. TFG_Impacto_MTSS_IZQ)
+// para que la app pueda distinguir y conectarse a los dos nodos por separado.
+#define TARGET_DEVICE_NAME  "TFG_Impacto_MTSS_" NODE_SIDE
 #define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 

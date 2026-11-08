@@ -42,9 +42,20 @@ const ABRUPT_RISE_THRESHOLD = 0.5; // g — umbral mínimo para "subida abrupta"
 const NOTIFICATION_COOLDOWN_MS = 15000; // 15s anti-spam
 
 // --- Configuración BLE ---
+// TARGET_DEVICE_NAME es el PREFIJO del nombre anunciado por los nodos: el
+// firmware agrega "_IZQ" o "_DER" según el nodo (ver firmware-nodo/config.h).
+// Por eso acá se usa startsWith() al escanear, nunca comparación exacta.
 const TARGET_DEVICE_NAME = process.env.EXPO_PUBLIC_TARGET_DEVICE_NAME;
 const SERVICE_UUID = process.env.EXPO_PUBLIC_SERVICE_UUID;
 const CHARACTERISTIC_UUID = process.env.EXPO_PUBLIC_CHARACTERISTIC_UUID;
+
+// Ventana de escaneo: suficiente para encontrar 1 o 2 nodos cercanos.
+const SCAN_WINDOW_MS = 4000;
+const SIDES = ['IZQ', 'DER'];
+const SIDE_LABELS = { IZQ: 'Pierna izquierda', DER: 'Pierna derecha' };
+// Umbral orientativo (no clínicamente validado) para marcar el índice de
+// simetría como "a revisar" en el reporte. Ajustable a futuro con más datos.
+const SYMMETRY_ALERT_THRESHOLD_PCT = 15;
 
 // Instancia global del manager BLE (debe ser única en toda la app)
 const bleManager = new BleManager();
@@ -73,6 +84,7 @@ const THEME_PALETTE = {
     successText: '#15803D',
     success: '#22C55E',
     chartLine: '#3B82F6',
+    chartLineDer: '#EF4444',
   },
   dark: {
     background: '#0F172A',
@@ -89,6 +101,7 @@ const THEME_PALETTE = {
     successText: '#86EFAC',
     success: '#4ADE80',
     chartLine: '#60A5FA',
+    chartLineDer: '#F87171',
   },
 };
 
@@ -96,6 +109,11 @@ const THEME_OPTIONS = [
   { key: 'system', label: 'Sistema' },
   { key: 'light', label: 'Claro' },
   { key: 'dark', label: 'Oscuro' },
+];
+
+const LEG_OPTIONS = [
+  { key: 'IZQ', label: 'Izquierda' },
+  { key: 'DER', label: 'Derecha' },
 ];
 
 function EduSection({ title, colors, children }) {
@@ -149,6 +167,41 @@ function ThemeSelector({ themePreference, onChange, colors }) {
   );
 }
 
+// --- Selector de pierna (solo modo con 1 nodo conectado) ---
+function LegToggle({ singleLeg, onChange, colors }) {
+  return (
+    <View style={styles.themeSection}>
+      <Text style={[styles.themeSectionLabel, { color: colors.textSecondary }]}>
+        ¿En qué pierna lo llevás hoy?
+      </Text>
+      <View style={[styles.themeSelectorRow, { borderColor: colors.border }]}>
+        {LEG_OPTIONS.map((opt) => {
+          const isActive = singleLeg === opt.key;
+          return (
+            <TouchableOpacity
+              key={opt.key}
+              style={[
+                styles.themePill,
+                { backgroundColor: isActive ? colors.accent : 'transparent' },
+              ]}
+              onPress={() => onChange(opt.key)}
+            >
+              <Text
+                style={[
+                  styles.themePillText,
+                  { color: isActive ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 export default function App() {
   // --- Tema ---
   const deviceColorScheme = useColorScheme();
@@ -165,25 +218,38 @@ export default function App() {
 
   // --- Estado de la máquina del ensayo ---
   const [appState, setAppState] = useState(APP_STATE.DISCONNECTED);
-  const [value, setValue] = useState(0);
   const [threshold, setThreshold] = useState(10);
-  const [history, setHistory] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showEduModal, setShowEduModal] = useState(false);
   const [athleteName, setAthleteName] = useState('');
   const [isScanning, setIsScanning] = useState(false);
 
-  const fullDataRef = useRef([]);
-  const risingSlopesRef = useRef([]);
-  const prevValueRef = useRef(null);
-  const lastNotificationTimeRef = useRef(0);
-  
+  // --- Nodos conectados (1 = modo single, 2 = modo bilateral) ---
+  const [connectedSides, setConnectedSides] = useState([]); // ej. ['IZQ'] o ['IZQ','DER']
+  const [mode, setMode] = useState(null); // 'single' | 'bilateral' | null
+  const [singleLeg, setSingleLeg] = useState(null); // solo relevante en modo single
+
+  // --- Valores en vivo, por lado ---
+  const [liveValues, setLiveValues] = useState({ IZQ: 0, DER: 0 });
+  const [liveHistories, setLiveHistories] = useState({ IZQ: [], DER: [] });
+
+  const fullDataRef = useRef({ IZQ: [], DER: [] });
+  const risingSlopesRef = useRef({ IZQ: [], DER: [] });
+  const prevValueRef = useRef({ IZQ: null, DER: null });
+  const lastNotificationTimeRef = useRef({ IZQ: 0, DER: 0 });
+
   // Refs para evitar stale closures en el listener asíncrono de BLE.
-  const deviceRef = useRef(null);
-  const subscriptionRef = useRef(null);
+  // nodesRef guarda, por lado, el Device y la Subscription de BLE activos.
+  const nodesRef = useRef({
+    IZQ: { device: null, subscription: null },
+    DER: { device: null, subscription: null },
+  });
   const appStateRef = useRef(appState);
   const thresholdRef = useRef(threshold);
+  const connectedSidesRef = useRef(connectedSides);
+  const modeRef = useRef(mode);
+  const singleLegRef = useRef(singleLeg);
 
   useEffect(() => {
     appStateRef.current = appState;
@@ -194,6 +260,35 @@ export default function App() {
   }, [threshold]);
 
   useEffect(() => {
+    connectedSidesRef.current = connectedSides;
+  }, [connectedSides]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    singleLegRef.current = singleLeg;
+  }, [singleLeg]);
+
+  // Cuando termina el escaneo y hay al menos un nodo conectado, pasamos de
+  // DISCONNECTED a IDLE y definimos el modo (single o bilateral) según
+  // cuántos nodos se encontraron.
+  useEffect(() => {
+    if (isScanning) return;
+    if (connectedSides.length === 0) return;
+    if (appStateRef.current !== APP_STATE.DISCONNECTED) return;
+
+    if (connectedSides.length >= 2) {
+      setMode('bilateral');
+    } else {
+      setMode('single');
+      setSingleLeg((prev) => prev || connectedSides[0]);
+    }
+    setAppState(APP_STATE.IDLE);
+  }, [connectedSides, isScanning]);
+
+  useEffect(() => {
     const setupNotifications = async () => {
       try {
         if (Platform.OS === 'android') {
@@ -201,7 +296,7 @@ export default function App() {
             name: 'Alertas de Medición',
             importance: Notifications.AndroidImportance.HIGH,
             vibrationPattern: [0, 250, 250, 250],
-            sound: 'alerta.wav', // sonido personalizado 
+            sound: 'alerta.wav', // sonido personalizado
           });
         }
 
@@ -227,28 +322,35 @@ export default function App() {
   // Limpieza del BleManager al desmontar la app por completo.
   useEffect(() => {
     return () => {
-      if (subscriptionRef.current) {
-        subscriptionRef.current.remove();
-      }
+      SIDES.forEach((side) => {
+        if (nodesRef.current[side].subscription) {
+          nodesRef.current[side].subscription.remove();
+        }
+      });
       bleManager.destroy();
     };
   }, []);
 
-  const triggerCriticalImpactNotification = async (impactValue) => {
+  const triggerCriticalImpactNotification = async (side, impactValue) => {
     const now = Date.now();
-    const elapsed = now - lastNotificationTimeRef.current;
+    const elapsed = now - lastNotificationTimeRef.current[side];
 
     if (elapsed < NOTIFICATION_COOLDOWN_MS) {
       return;
     }
 
-    lastNotificationTimeRef.current = now;
+    lastNotificationTimeRef.current[side] = now;
+
+    const sideLabel =
+      connectedSidesRef.current.length > 1
+        ? ` (${side === 'IZQ' ? 'pierna izquierda' : 'pierna derecha'})`
+        : '';
 
     try {
       await Notifications.scheduleNotificationAsync({
         content: {
           title: 'Alerta de Impacto Crítico',
-          body: `Se registró un PTA de ${impactValue.toFixed(1)} g, por encima del umbral.`,
+          body: `Se registró un PTA de ${impactValue.toFixed(1)} g${sideLabel}, por encima del umbral.`,
           sound: Platform.OS === 'ios' ? 'alerta_ios.caf' : 'alerta.wav',
         },
         trigger: null,
@@ -259,56 +361,67 @@ export default function App() {
   };
 
   // --- Lógica de procesamiento de cada lectura real recibida por BLE ---
-  // Procesa la lectura BLE: actualiza gráficos, calcula VILR y evalúa umbrales.
-  const procesarImpactoReal = (nuevoValor) => {
-    setValue(nuevoValor);
-    setHistory((prev) => [...prev, nuevoValor].slice(-MAX_POINTS));
+  // Procesa la lectura BLE de un nodo (identificado por "side"): actualiza
+  // gráficos, calcula VILR y evalúa umbrales para ESE lado en particular.
+  const procesarImpactoReal = (side, nuevoValor) => {
+    setLiveValues((prev) => ({ ...prev, [side]: nuevoValor }));
+    setLiveHistories((prev) => ({
+      ...prev,
+      [side]: [...prev[side], nuevoValor].slice(-MAX_POINTS),
+    }));
 
     if (appStateRef.current === APP_STATE.TRIAL) {
-      fullDataRef.current.push(nuevoValor);
+      fullDataRef.current[side].push(nuevoValor);
 
-      const prevValue = prevValueRef.current;
+      const prevValue = prevValueRef.current[side];
       if (prevValue !== null) {
         const diff = nuevoValor - prevValue;
         if (diff > ABRUPT_RISE_THRESHOLD) {
-          risingSlopesRef.current.push(diff);
+          risingSlopesRef.current[side].push(diff);
         }
       }
-      prevValueRef.current = nuevoValor;
+      prevValueRef.current[side] = nuevoValor;
 
       if (nuevoValor > thresholdRef.current) {
-        triggerCriticalImpactNotification(nuevoValor);
+        triggerCriticalImpactNotification(side, nuevoValor);
       }
     }
   };
 
-  // --- Permisos de Android requeridos para escanear BLE ---
-  const requestBlePermissions = async () => {
-    if (Platform.OS !== 'android') {
-      return true;
-    }
-
+  // --- Conexión a un dispositivo ya encontrado durante el escaneo ---
+  const connectToScannedDevice = async (scannedDevice, side) => {
     try {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        {
-          title: 'Permiso de Ubicación',
-          message:
-            'Esta app necesita acceso a tu ubicación para poder escanear dispositivos Bluetooth cercanos.',
-          buttonNeutral: 'Preguntar luego',
-          buttonNegative: 'Cancelar',
-          buttonPositive: 'Aceptar',
+      const device = await scannedDevice.connect();
+      await device.discoverAllServicesAndCharacteristics();
+      nodesRef.current[side].device = device;
+
+      const subscription = device.monitorCharacteristicForService(
+        SERVICE_UUID,
+        CHARACTERISTIC_UUID,
+        (error, characteristic) => {
+          if (error) {
+            console.log(`Error en la lectura (${side}):`, error);
+            return;
+          }
+
+          const impactoDecodificado = Buffer.from(characteristic.value, 'base64').toString('ascii');
+          const nuevoValor = parseFloat(impactoDecodificado);
+
+          console.log(`Impacto recibido (${side}):`, nuevoValor);
+          procesarImpactoReal(side, nuevoValor);
         }
       );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
+      nodesRef.current[side].subscription = subscription;
+
+      setConnectedSides((prev) => (prev.includes(side) ? prev : [...prev, side]));
     } catch (error) {
-      console.error('Error solicitando permisos BLE:', error);
-      return false;
+      console.log(`Error de conexión (${side}):`, error);
+      alert(`Se perdió la conexión con el sensor${side === 'DER' ? ' (derecho)' : ''}.`);
     }
   };
 
-  // --- Escaneo, conexión y suscripción a notificaciones BLE ---
-  const connectDevice = async () => {
+  // --- Escaneo de 1 o 2 nodos ImpactSense y conexión automática ---
+  const scanAndConnect = async () => {
     try {
       // 1. Validar Permisos de Android (Soporta Android viejo y Android 12+)
       if (Platform.OS === 'android') {
@@ -318,7 +431,7 @@ export default function App() {
             PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
             PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
           ]);
-          
+
           if (
             result['android.permission.BLUETOOTH_CONNECT'] !== PermissionsAndroid.RESULTS.GRANTED ||
             result['android.permission.BLUETOOTH_SCAN'] !== PermissionsAndroid.RESULTS.GRANTED
@@ -344,95 +457,117 @@ export default function App() {
         return;
       }
 
-      setAppState(APP_STATE.IDLE);
-      console.log('Buscando TFG_Impacto_MTSS...');
+      setIsScanning(true);
+      console.log(`Buscando nodos ${TARGET_DEVICE_NAME}_IZQ / _DER (hasta ${SCAN_WINDOW_MS / 1000}s)...`);
+
+      const foundSides = new Set();
 
       // 3. Iniciar el escaneo
       bleManager.startDeviceScan(null, null, (error, scannedDevice) => {
         if (error) {
           console.warn('Error escaneando:', error);
+          bleManager.stopDeviceScan();
+          setIsScanning(false);
           alert('Ocurrió un error durante el escaneo. Revisá el GPS y Bluetooth.');
           return;
         }
 
-        // 4. Filtrar por el nombre exacto de tu ESP32
-        if (scannedDevice && scannedDevice.name === 'TFG_Impacto_MTSS') {
+        // 4. Filtrar por el prefijo de nombre de los nodos ImpactSense
+        if (!scannedDevice || !scannedDevice.name || !scannedDevice.name.startsWith(TARGET_DEVICE_NAME)) {
+          return;
+        }
+
+        // El sufijo (_IZQ / _DER) identifica el lado; un nodo con firmware
+        // viejo (sin sufijo) se trata como IZQ por compatibilidad.
+        const suffix = scannedDevice.name.slice(TARGET_DEVICE_NAME.length).replace(/^_/, '');
+        const side = suffix === 'DER' ? 'DER' : 'IZQ';
+
+        if (foundSides.has(side)) {
+          return;
+        }
+        foundSides.add(side);
+
+        console.log(`¡Nodo ${side} encontrado! Conectando...`);
+        connectToScannedDevice(scannedDevice, side);
+
+        if (foundSides.size >= 2) {
           bleManager.stopDeviceScan();
-          console.log('¡Dispositivo encontrado! Conectando...');
-
-          scannedDevice.connect()
-            .then((device) => {
-              console.log('Conectado. Descubriendo servicios...');
-              return device.discoverAllServicesAndCharacteristics();
-            })
-            .then((device) => {
-              console.log('Servicios listos. Escuchando impactos...');
-              setAppState(APP_STATE.IDLE); 
-              
-              // 5. Suscribirse a las notificaciones
-              device.monitorCharacteristicForService(
-                  SERVICE_UUID,
-                  CHARACTERISTIC_UUID, 
-                (error, characteristic) => {
-                  if (error) {
-                    console.log('Error en la lectura:', error);
-                    return;
-                  }
-                  
-                  const impactoDecodificado = Buffer.from(characteristic.value, 'base64').toString('ascii');
-                  const nuevoValor = parseFloat(impactoDecodificado);
-
-                  console.log('Impacto recibido:', nuevoValor);
-                  procesarImpactoReal(nuevoValor);
-                }
-              );
-            })
-            .catch((error) => {
-              console.log('Error de conexión:', error);
-              alert('Se perdió la conexión con el sensor.');
-              setAppState(APP_STATE.DISCONNECTED);
-            });
+          setIsScanning(false);
         }
       });
+
+      // 5. Cerrar el escaneo a los SCAN_WINDOW_MS aunque no se hayan
+      // encontrado los 2 nodos (alcanza con 1 para el modo single).
+      setTimeout(() => {
+        bleManager.stopDeviceScan();
+        setIsScanning(false);
+        if (foundSides.size === 0) {
+          alert('No se encontró ningún sensor ImpactSense cerca. Verificá que esté encendido.');
+        }
+      }, SCAN_WINDOW_MS);
     } catch (error) {
       console.error(error);
-      alert('Error: ' + (error.message || JSON.stringify(error))); 
+      setIsScanning(false);
+      alert('Error: ' + (error.message || JSON.stringify(error)));
     }
   };
 
   const startTrial = () => {
-    fullDataRef.current = [];
-    risingSlopesRef.current = [];
-    prevValueRef.current = null;
-    lastNotificationTimeRef.current = 0;
+    fullDataRef.current = { IZQ: [], DER: [] };
+    risingSlopesRef.current = { IZQ: [], DER: [] };
+    prevValueRef.current = { IZQ: null, DER: null };
+    lastNotificationTimeRef.current = { IZQ: 0, DER: 0 };
     setMetrics(null);
-    setHistory([]);
+    setLiveHistories({ IZQ: [], DER: [] });
     setAppState(APP_STATE.TRIAL);
   };
 
-  const finalizeTrial = () => {
-    const data = fullDataRef.current;
+  const computeSideMetrics = (data) => {
+    if (!data || data.length === 0) return null;
 
-    if (data.length === 0) {
+    const ptaMax = Math.max(...data);
+    const ptaAvg = data.reduce((a, b) => a + b, 0) / data.length;
+    return { ptaMax, ptaAvg, samples: data.length };
+  };
+
+  const finalizeTrial = () => {
+    const activeSides = modeRef.current === 'bilateral' ? SIDES : [singleLegRef.current || connectedSidesRef.current[0]];
+
+    const perSide = {};
+    activeSides.forEach((side) => {
+      const data = fullDataRef.current[side] || [];
+      const baseMetrics = computeSideMetrics(data);
+      if (!baseMetrics) return;
+
+      const slopes = risingSlopesRef.current[side] || [];
+      const avgSlope = slopes.length > 0 ? slopes.reduce((a, b) => a + b, 0) / slopes.length : 0;
+      const vilrGms = avgSlope / SAMPLE_INTERVAL_MS;
+
+      perSide[side] = {
+        ptaMax: baseMetrics.ptaMax,
+        ptaAvg: baseMetrics.ptaAvg,
+        vilr: vilrGms,
+        samples: baseMetrics.samples,
+        exceededThreshold: baseMetrics.ptaMax > threshold,
+      };
+    });
+
+    if (Object.keys(perSide).length === 0) {
       setAppState(APP_STATE.IDLE);
       return;
     }
 
-    const ptaMax = Math.max(...data);
-    const ptaAvg = data.reduce((a, b) => a + b, 0) / data.length;
-
-    const slopes = risingSlopesRef.current;
-    const avgSlope =
-      slopes.length > 0 ? slopes.reduce((a, b) => a + b, 0) / slopes.length : 0;
-    const vilrGms = avgSlope / SAMPLE_INTERVAL_MS;
+    let symmetryIndexPct = null;
+    if (perSide.IZQ && perSide.DER) {
+      const avgPta = (perSide.IZQ.ptaMax + perSide.DER.ptaMax) / 2;
+      symmetryIndexPct = avgPta > 0 ? ((perSide.DER.ptaMax - perSide.IZQ.ptaMax) / avgPta) * 100 : 0;
+    }
 
     setMetrics({
-      ptaMax: ptaMax.toFixed(2),
-      ptaAvg: ptaAvg.toFixed(2),
-      vilr: vilrGms.toFixed(4),
-      samples: data.length,
-      exceededThreshold: ptaMax > threshold,
+      mode: modeRef.current,
+      perSide,
       thresholdUsed: threshold.toFixed(1),
+      symmetryIndexPct,
     });
 
     setAppState(APP_STATE.IDLE);
@@ -444,32 +579,42 @@ export default function App() {
   };
 
   const handleExportCSV = async () => {
-    if (!fullDataRef.current || fullDataRef.current.length === 0) {
+    const activeSides = metrics ? Object.keys(metrics.perSide) : [];
+    if (activeSides.length === 0) {
       alert('No hay datos de ensayo para exportar.');
       return;
     }
 
     try {
-      const header = 'Muestra,PTA_Aceleracion_g,VILR_Instantaneo_g_ms\n';
+      const header = 'Lado,Muestra,PTA_Aceleracion_g,VILR_Instantaneo_g_ms\n';
 
-      const rows = fullDataRef.current
-        .map((sample, index) => {
-          let instantVilr = 0;
-          if (index > 0) {
-            const prevSample = fullDataRef.current[index - 1];
-            instantVilr = (sample - prevSample) / SAMPLE_INTERVAL_MS;
-          }
-          return `${index + 1},${sample},${instantVilr.toFixed(4)}`;
+      const rows = activeSides
+        .map((side) => {
+          const data = fullDataRef.current[side] || [];
+          return data
+            .map((sample, index) => {
+              let instantVilr = 0;
+              if (index > 0) {
+                const prevSample = data[index - 1];
+                instantVilr = (sample - prevSample) / SAMPLE_INTERVAL_MS;
+              }
+              return `${side},${index + 1},${sample},${instantVilr.toFixed(4)}`;
+            })
+            .join('\n');
         })
         .join('\n');
 
       const athleteLine = athleteName.trim() ? `Atleta: ${athleteName.trim()}\n` : '';
-      const csvContent = athleteLine + header + rows;
+      const symmetryLine =
+        metrics && metrics.symmetryIndexPct !== null && metrics.symmetryIndexPct !== undefined
+          ? `Indice de simetria (DER vs IZQ): ${metrics.symmetryIndexPct.toFixed(1)}%\n`
+          : '';
+      const csvContent = athleteLine + symmetryLine + header + rows;
 
       const sanitizedName = athleteName
         .trim()
         .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[̀-ͯ]/g, '')
         .replace(/[^a-zA-Z0-9]/g, '');
 
       const fileName = sanitizedName ? `ensayo_${sanitizedName}_TFG.csv` : 'ensayo_TFG.csv';
@@ -501,18 +646,32 @@ export default function App() {
 
     const athleteLine = athleteName.trim() ? `👤 Atleta: ${athleteName.trim()}\n` : '';
 
+    const sideBlocks = Object.entries(metrics.perSide)
+      .map(([side, m]) => {
+        const label = metrics.mode === 'bilateral' ? `${SIDE_LABELS[side]}:\n` : '';
+        return (
+          label +
+          `• PTA Máximo: ${m.ptaMax.toFixed(2)} g\n` +
+          `• PTA Promedio: ${m.ptaAvg.toFixed(2)} g\n` +
+          `• Tasa de Carga (VILR): ${m.vilr.toFixed(4)} g/ms\n` +
+          `• Muestras registradas: ${m.samples}\n` +
+          `• Estado del umbral: ${m.exceededThreshold ? 'Superó' : 'Dentro del rango'}`
+        );
+      })
+      .join('\n\n');
+
+    const symmetryLine =
+      metrics.symmetryIndexPct !== null && metrics.symmetryIndexPct !== undefined
+        ? `\n\n⚖️ Índice de simetría (DER vs IZQ): ${metrics.symmetryIndexPct > 0 ? '+' : ''}${metrics.symmetryIndexPct.toFixed(1)}%`
+        : '';
+
     const summaryMessage =
       `📊 REPORTE DE MEDICIÓN\n` +
       athleteLine +
       `-----------------------------------\n` +
-      `• PTA Máximo: ${metrics.ptaMax} g\n` +
-      `• PTA Promedio: ${metrics.ptaAvg} g\n` +
-      `• Tasa de Carga (VILR): ${metrics.vilr} g/ms\n` +
-      `• Muestras registradas: ${metrics.samples}\n` +
-      `• Estado del umbral: ${
-        metrics.exceededThreshold ? 'Superó' : 'Dentro del rango'
-      }\n` +
-      `-----------------------------------\n` +
+      sideBlocks +
+      symmetryLine +
+      `\n-----------------------------------\n` +
       `Generado automáticamente por Plataforma PTA - TFG.`;
 
     try {
@@ -526,28 +685,55 @@ export default function App() {
     bleManager.stopDeviceScan();
     setIsScanning(false);
 
-    if (subscriptionRef.current) {
-      subscriptionRef.current.remove();
-      subscriptionRef.current = null;
-    }
+    SIDES.forEach((side) => {
+      const node = nodesRef.current[side];
+      if (node.subscription) {
+        node.subscription.remove();
+        node.subscription = null;
+      }
+      if (node.device) {
+        bleManager.cancelDeviceConnection(node.device.id).catch((error) => {
+          console.warn(`Error al desconectar el dispositivo BLE (${side}):`, error);
+        });
+        node.device = null;
+      }
+    });
 
-    if (deviceRef.current) {
-      bleManager.cancelDeviceConnection(deviceRef.current.id).catch((error) => {
-        console.warn('Error al desconectar el dispositivo BLE:', error);
-      });
-      deviceRef.current = null;
-    }
-
+    setConnectedSides([]);
+    setMode(null);
+    setSingleLeg(null);
     setAppState(APP_STATE.DISCONNECTED);
-    setHistory([]);
-    setValue(0);
+    setLiveValues({ IZQ: 0, DER: 0 });
+    setLiveHistories({ IZQ: [], DER: [] });
     setMetrics(null);
     setShowReportModal(false);
   };
 
-  const isAlert = value > threshold;
-  const chartData = history.length > 0 ? history : [0];
-  const ceilingData = Array(chartData.length).fill(20);
+  // --- Datos derivados para la pantalla en vivo ---
+  const isBilateral = mode === 'bilateral';
+  const activeLegForSingle = singleLeg || connectedSides[0] || 'IZQ';
+
+  const izqHistoryRaw = liveHistories.IZQ.length > 0 ? liveHistories.IZQ : [0];
+  const derHistoryRaw = liveHistories.DER.length > 0 ? liveHistories.DER : [0];
+  const singleHistoryRaw =
+    liveHistories[activeLegForSingle] && liveHistories[activeLegForSingle].length > 0
+      ? liveHistories[activeLegForSingle]
+      : [0];
+
+  const chartLength = isBilateral
+    ? Math.max(izqHistoryRaw.length, derHistoryRaw.length)
+    : singleHistoryRaw.length;
+
+  const padHistory = (arr, len) => {
+    if (arr.length >= len) return arr;
+    return [...Array(len - arr.length).fill(0), ...arr];
+  };
+
+  const ceilingData = Array(chartLength).fill(20);
+
+  const isAlert = isBilateral
+    ? liveValues.IZQ > threshold || liveValues.DER > threshold
+    : liveValues[activeLegForSingle] > threshold;
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
@@ -581,13 +767,17 @@ export default function App() {
 
           <TouchableOpacity
             style={[styles.connectButton, { backgroundColor: colors.accent }]}
-            onPress={connectDevice}
+            onPress={scanAndConnect}
             disabled={isScanning}
           >
             <Text style={styles.buttonText}>
-              {isScanning ? 'Buscando dispositivo...' : 'Conectar Dispositivo'}
+              {isScanning ? 'Buscando dispositivo(s)...' : 'Conectar Dispositivo'}
             </Text>
           </TouchableOpacity>
+          <Text style={[styles.scanHint, { color: colors.textSecondary }]}>
+            Con 1 nodo cerca mide una pierna por vez; con 2 nodos encendidos
+            arma el índice de simetría automáticamente.
+          </Text>
         </View>
       ) : (
         <ScrollView
@@ -608,6 +798,7 @@ export default function App() {
               />
               <Text style={[styles.statusText, { color: colors.textSecondary }]}>
                 {appState === APP_STATE.TRIAL ? 'EN ENSAYO' : 'EN REPOSO'}
+                {isBilateral ? ' · BILATERAL' : ''}
               </Text>
             </View>
 
@@ -638,6 +829,10 @@ export default function App() {
             />
           )}
 
+          {appState === APP_STATE.IDLE && mode === 'single' && (
+            <LegToggle singleLeg={singleLeg} onChange={setSingleLeg} colors={colors} />
+          )}
+
           {appState === APP_STATE.IDLE && (
             <View style={styles.athleteSection}>
               <Text style={[styles.themeSectionLabel, { color: colors.textSecondary }]}>
@@ -660,19 +855,50 @@ export default function App() {
             </View>
           )}
 
-          <View style={styles.valueBlock}>
-            <Text style={[styles.valueLabel, { color: colors.textSecondary }]}>
-              PTA (g)
-            </Text>
-            <Text
-              style={[
-                styles.bigValue,
-                { color: isAlert ? colors.danger : colors.textPrimary },
-              ]}
-            >
-              {value.toFixed(1)}
-            </Text>
-          </View>
+          {isBilateral ? (
+            <View style={styles.valueBlockRow}>
+              <View style={styles.valueBlockHalf}>
+                <Text style={[styles.valueSideLabel, { color: colors.textSecondary }]}>
+                  IZQUIERDA
+                </Text>
+                <Text
+                  style={[
+                    styles.bigValueHalf,
+                    { color: liveValues.IZQ > threshold ? colors.danger : colors.textPrimary },
+                  ]}
+                >
+                  {liveValues.IZQ.toFixed(1)}
+                </Text>
+              </View>
+              <View style={styles.valueBlockHalf}>
+                <Text style={[styles.valueSideLabel, { color: colors.textSecondary }]}>
+                  DERECHA
+                </Text>
+                <Text
+                  style={[
+                    styles.bigValueHalf,
+                    { color: liveValues.DER > threshold ? colors.danger : colors.textPrimary },
+                  ]}
+                >
+                  {liveValues.DER.toFixed(1)}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.valueBlock}>
+              <Text style={[styles.valueLabel, { color: colors.textSecondary }]}>
+                PTA (g)
+              </Text>
+              <Text
+                style={[
+                  styles.bigValue,
+                  { color: isAlert ? colors.danger : colors.textPrimary },
+                ]}
+              >
+                {liveValues[activeLegForSingle].toFixed(1)}
+              </Text>
+            </View>
+          )}
 
           <View
             style={[
@@ -682,23 +908,42 @@ export default function App() {
           >
             <LineChart
               data={{
-                labels: chartData.map(() => ''),
-                datasets: [
-                  {
-                    data: chartData,
-                    color: (opacity = 1) =>
-                      activeTheme === 'dark'
-                        ? `rgba(96, 165, 250, ${opacity})`
-                        : `rgba(59, 130, 246, ${opacity})`,
-                    strokeWidth: 2,
-                  },
-                  {
-                    data: ceilingData,
-                    color: () => 'rgba(255, 255, 255, 0)',
-                    strokeWidth: 0,
-                    withDots: false,
-                  },
-                ],
+                labels: Array(chartLength).fill(''),
+                datasets: isBilateral
+                  ? [
+                      {
+                        data: padHistory(izqHistoryRaw, chartLength),
+                        color: (opacity = 1) => `rgba(59, 130, 246, ${opacity})`,
+                        strokeWidth: 2,
+                      },
+                      {
+                        data: padHistory(derHistoryRaw, chartLength),
+                        color: (opacity = 1) => `rgba(239, 68, 68, ${opacity})`,
+                        strokeWidth: 2,
+                      },
+                      {
+                        data: ceilingData,
+                        color: () => 'rgba(255, 255, 255, 0)',
+                        strokeWidth: 0,
+                        withDots: false,
+                      },
+                    ]
+                  : [
+                      {
+                        data: padHistory(singleHistoryRaw, chartLength),
+                        color: (opacity = 1) =>
+                          activeTheme === 'dark'
+                            ? `rgba(96, 165, 250, ${opacity})`
+                            : `rgba(59, 130, 246, ${opacity})`,
+                        strokeWidth: 2,
+                      },
+                      {
+                        data: ceilingData,
+                        color: () => 'rgba(255, 255, 255, 0)',
+                        strokeWidth: 0,
+                        withDots: false,
+                      },
+                    ],
               }}
               width={CHART_WIDTH}
               height={180}
@@ -730,6 +975,22 @@ export default function App() {
               }}
               style={styles.chart}
             />
+            {isBilateral && (
+              <View style={styles.chartLegendRow}>
+                <View style={styles.chartLegendItem}>
+                  <View style={[styles.chartLegendDot, { backgroundColor: '#3B82F6' }]} />
+                  <Text style={[styles.chartLegendText, { color: colors.textSecondary }]}>
+                    Izquierda
+                  </Text>
+                </View>
+                <View style={styles.chartLegendItem}>
+                  <View style={[styles.chartLegendDot, { backgroundColor: '#EF4444' }]} />
+                  <Text style={[styles.chartLegendText, { color: colors.textSecondary }]}>
+                    Derecha
+                  </Text>
+                </View>
+              </View>
+            )}
           </View>
 
           <View style={styles.sliderContainer}>
@@ -798,56 +1059,115 @@ export default function App() {
               Reporte de Medición
             </Text>
 
-            <View
-              style={[
-                styles.modalHighlightBox,
-                {
-                  backgroundColor: metrics?.exceededThreshold
-                    ? colors.dangerSoftBg
-                    : colors.accentSoftBg,
-                },
-              ]}
-            >
-              <Text style={[styles.modalHighlightLabel, { color: colors.textSecondary }]}>
-                PTA MÁXIMO
-              </Text>
-              <Text
-                style={[
-                  styles.modalHighlightValue,
-                  { color: metrics?.exceededThreshold ? colors.dangerText : colors.accent },
-                ]}
-              >
-                {metrics?.ptaMax} g
-              </Text>
-              {metrics?.exceededThreshold && (
-                <Text style={[styles.modalAlertText, { color: colors.dangerText }]}>
-                  Superó el umbral configurado ({metrics?.thresholdUsed} g)
-                </Text>
+            <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+              {metrics &&
+                Object.entries(metrics.perSide).map(([side, m]) => (
+                  <View key={side} style={styles.reportSideBlock}>
+                    {metrics.mode === 'bilateral' && (
+                      <Text
+                        style={[
+                          styles.themeSectionLabel,
+                          { color: colors.textSecondary, textAlign: 'center', marginBottom: 6 },
+                        ]}
+                      >
+                        {SIDE_LABELS[side].toUpperCase()}
+                      </Text>
+                    )}
+
+                    <View
+                      style={[
+                        styles.modalHighlightBox,
+                        {
+                          backgroundColor: m.exceededThreshold
+                            ? colors.dangerSoftBg
+                            : colors.accentSoftBg,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.modalHighlightLabel, { color: colors.textSecondary }]}>
+                        PTA MÁXIMO
+                      </Text>
+                      <Text
+                        style={[
+                          styles.modalHighlightValue,
+                          { color: m.exceededThreshold ? colors.dangerText : colors.accent },
+                        ]}
+                      >
+                        {m.ptaMax.toFixed(2)} g
+                      </Text>
+                      {m.exceededThreshold && (
+                        <Text style={[styles.modalAlertText, { color: colors.dangerText }]}>
+                          Superó el umbral configurado ({metrics.thresholdUsed} g)
+                        </Text>
+                      )}
+                    </View>
+
+                    <View style={styles.modalMetricsRow}>
+                      <View style={styles.modalMetricItem}>
+                        <Text style={[styles.modalMetricValue, { color: colors.accent }]}>
+                          {m.ptaAvg.toFixed(2)} g
+                        </Text>
+                        <Text style={[styles.modalMetricLabel, { color: colors.textSecondary }]}>
+                          PTA Promedio
+                        </Text>
+                      </View>
+                      <View style={styles.modalMetricItem}>
+                        <Text style={[styles.modalMetricValue, { color: colors.accent }]}>
+                          {m.vilr.toFixed(4)}
+                        </Text>
+                        <Text style={[styles.modalMetricLabel, { color: colors.textSecondary }]}>
+                          VILR (g/ms)
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={[styles.modalFootnote, { color: colors.textSecondary }]}>
+                      n = {m.samples} muestras registradas
+                    </Text>
+                  </View>
+                ))}
+
+              {metrics && metrics.symmetryIndexPct !== null && metrics.symmetryIndexPct !== undefined && (
+                <View
+                  style={[
+                    styles.modalHighlightBox,
+                    {
+                      backgroundColor:
+                        Math.abs(metrics.symmetryIndexPct) > SYMMETRY_ALERT_THRESHOLD_PCT
+                          ? colors.dangerSoftBg
+                          : colors.successSoftBg,
+                      marginTop: 4,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.modalHighlightLabel, { color: colors.textSecondary }]}>
+                    ÍNDICE DE SIMETRÍA
+                  </Text>
+                  <Text
+                    style={[
+                      styles.modalHighlightValue,
+                      {
+                        fontSize: 32,
+                        color:
+                          Math.abs(metrics.symmetryIndexPct) > SYMMETRY_ALERT_THRESHOLD_PCT
+                            ? colors.dangerText
+                            : colors.successText,
+                      },
+                    ]}
+                  >
+                    {metrics.symmetryIndexPct > 0 ? '+' : ''}
+                    {metrics.symmetryIndexPct.toFixed(1)}%
+                  </Text>
+                  <Text style={[styles.modalAlertText, { color: colors.textSecondary }]}>
+                    {metrics.symmetryIndexPct > 0
+                      ? 'Pierna derecha con más impacto'
+                      : metrics.symmetryIndexPct < 0
+                      ? 'Pierna izquierda con más impacto'
+                      : 'Balance parejo'}
+                  </Text>
+                </View>
               )}
-            </View>
-
-            <View style={styles.modalMetricsRow}>
-              <View style={styles.modalMetricItem}>
-                <Text style={[styles.modalMetricValue, { color: colors.accent }]}>
-                  {metrics?.ptaAvg} g
-                </Text>
-                <Text style={[styles.modalMetricLabel, { color: colors.textSecondary }]}>
-                  PTA Promedio
-                </Text>
-              </View>
-              <View style={styles.modalMetricItem}>
-                <Text style={[styles.modalMetricValue, { color: colors.accent }]}>
-                  {metrics?.vilr}
-                </Text>
-                <Text style={[styles.modalMetricLabel, { color: colors.textSecondary }]}>
-                  VILR (g/ms)
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.modalFootnote, { color: colors.textSecondary }]}>
-              n = {metrics?.samples} muestras registradas
-            </Text>
+            </ScrollView>
 
             <TouchableOpacity
               style={[styles.exportButton, { backgroundColor: colors.accent }]}
@@ -919,6 +1239,17 @@ export default function App() {
                 sobreuso, incluyendo fracturas por estrés tibiales.
               </EduSection>
 
+              <EduSection title="Modo bilateral: índice de simetría" colors={colors}>
+                Con dos nodos conectados (uno por pierna) la app compara el PTA
+                máximo de cada lado y calcula un índice de simetría porcentual:
+                positivo si la pierna derecha absorbió más impacto, negativo si
+                fue la izquierda. Un desbalance marcado puede reflejar
+                compensación tras una lesión unilateral. El umbral usado para
+                destacarlo en el reporte es orientativo, no un valor clínicamente
+                validado — sirve como punto de partida para la conversación con
+                un profesional, no como diagnóstico.
+              </EduSection>
+
               <EduSection title="Interpretación de Resultados" colors={colors}>
                 En el reporte post-medición, el "PTA Máximo" representa el impacto
                 más severo de toda la sesión; el "PTA Promedio" refleja la
@@ -984,6 +1315,12 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   connectButton: { paddingVertical: 14, paddingHorizontal: 36, borderRadius: 12 },
+  scanHint: {
+    fontSize: 11,
+    textAlign: 'center',
+    maxWidth: 260,
+    marginTop: 4,
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1028,6 +1365,14 @@ const styles = StyleSheet.create({
   valueBlock: { alignItems: 'center' },
   valueLabel: { fontSize: 13, fontWeight: '600', letterSpacing: 1 },
   bigValue: { fontSize: 72, fontWeight: '800' },
+  valueBlockRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    width: '100%',
+  },
+  valueBlockHalf: { alignItems: 'center' },
+  valueSideLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+  bigValueHalf: { fontSize: 48, fontWeight: '800' },
   chartCard: {
     width: '100%',
     borderRadius: 16,
@@ -1036,6 +1381,16 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   chart: { borderRadius: 16 },
+  chartLegendRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 16,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  chartLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  chartLegendDot: { width: 8, height: 8, borderRadius: 4 },
+  chartLegendText: { fontSize: 11, fontWeight: '600' },
   sliderContainer: { width: '100%' },
   sliderLabel: { fontSize: 13, marginBottom: 2, textAlign: 'center' },
   alertBox: {
@@ -1067,6 +1422,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 4,
   },
+  reportSideBlock: { marginBottom: 14, gap: 10 },
   modalHighlightBox: { borderRadius: 16, paddingVertical: 18, alignItems: 'center' },
   modalHighlightLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1 },
   modalHighlightValue: { fontSize: 42, fontWeight: '800', marginTop: 4 },
