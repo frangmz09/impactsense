@@ -1,0 +1,9 @@
+# Perfil por defecto: base H2 en memoria. Se borra al apagar el servidor.
+spring:
+  datasource:
+    url: jdbc:h2:mem:impactsense;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop

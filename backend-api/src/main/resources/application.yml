@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: impactsense-api
+  profiles:
+    default: dev
+  jpa:
+    open-in-view: false
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+impactsense:
+  jwt:
+    # En producción se pisa con la variable IMPACTSENSE_JWT_SECRET (ver application-prod.yml).
+    secret: ${IMPACTSENSE_JWT_SECRET:solo-desarrollo-local-cambiar-esta-clave-de-32-caracteres-o-mas}
+    validez: 7d
+  zona-horaria: America/Argentina/Buenos_Aires
+  cors:
+    # Orígenes del portal web (React/Next). La app mobile nativa no necesita CORS.
+    origenes: ${IMPACTSENSE_CORS_ORIGENES:http://localhost:3000,http://localhost:5173}

@@ -544,24 +544,32 @@ export default function App() {
   };
 
   const finalizeTrial = () => {
-    const activeSides = modeRef.current === 'bilateral' ? SIDES : [singleLegRef.current || connectedSidesRef.current[0]];
+    // Pares [clave de datos (nodo), pierna anatómica (etiqueta del reporte)].
+    // En bilateral coinciden; en single, el nodo puede llamarse _IZQ pero el
+    // usuario puede haber indicado que hoy lo lleva en la pierna derecha.
+    const singleDataKey = connectedSidesRef.current[0] || 'IZQ';
+    const sidePairs =
+      modeRef.current === 'bilateral'
+        ? SIDES.map((s) => [s, s])
+        : [[singleDataKey, singleLegRef.current || singleDataKey]];
 
     const perSide = {};
-    activeSides.forEach((side) => {
-      const data = fullDataRef.current[side] || [];
+    sidePairs.forEach(([dataKey, legLabel]) => {
+      const data = fullDataRef.current[dataKey] || [];
       const baseMetrics = computeSideMetrics(data);
       if (!baseMetrics) return;
 
-      const slopes = risingSlopesRef.current[side] || [];
+      const slopes = risingSlopesRef.current[dataKey] || [];
       const avgSlope = slopes.length > 0 ? slopes.reduce((a, b) => a + b, 0) / slopes.length : 0;
       const vilrGms = avgSlope / SAMPLE_INTERVAL_MS;
 
-      perSide[side] = {
+      perSide[legLabel] = {
         ptaMax: baseMetrics.ptaMax,
         ptaAvg: baseMetrics.ptaAvg,
         vilr: vilrGms,
         samples: baseMetrics.samples,
         exceededThreshold: baseMetrics.ptaMax > threshold,
+        muestras: data.slice(), // copia: la usan el CSV y (a futuro) la sync al backend
       };
     });
 
@@ -572,8 +580,10 @@ export default function App() {
 
     let symmetryIndexPct = null;
     if (perSide.IZQ && perSide.DER) {
-      const avgPta = (perSide.IZQ.ptaMax + perSide.DER.ptaMax) / 2;
-      symmetryIndexPct = avgPta > 0 ? ((perSide.DER.ptaMax - perSide.IZQ.ptaMax) / avgPta) * 100 : 0;
+      // Sobre el PTA PROMEDIO (no el máximo, que es una sola zancada y puede
+      // ser atípica). Misma fórmula que CalculadoraMetricas en el backend.
+      const avgPta = (perSide.IZQ.ptaAvg + perSide.DER.ptaAvg) / 2;
+      symmetryIndexPct = avgPta > 0 ? ((perSide.DER.ptaAvg - perSide.IZQ.ptaAvg) / avgPta) * 100 : 0;
     }
 
     setMetrics({
@@ -603,7 +613,7 @@ export default function App() {
 
       const rows = activeSides
         .map((side) => {
-          const data = fullDataRef.current[side] || [];
+          const data = metrics.perSide[side].muestras || [];
           return data
             .map((sample, index) => {
               let instantVilr = 0;
@@ -661,7 +671,7 @@ export default function App() {
 
     const sideBlocks = Object.entries(metrics.perSide)
       .map(([side, m]) => {
-        const label = metrics.mode === 'bilateral' ? `${SIDE_LABELS[side]}:\n` : '';
+        const label = `${SIDE_LABELS[side]}:\n`;
         return (
           label +
           `• PTA Máximo: ${m.ptaMax.toFixed(2)} g\n` +
@@ -696,6 +706,10 @@ export default function App() {
 
   const disconnectDevice = () => {
     bleManager.stopDeviceScan();
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
     setIsScanning(false);
 
     SIDES.forEach((side) => {
@@ -724,7 +738,8 @@ export default function App() {
 
   // --- Datos derivados para la pantalla en vivo ---
   const isBilateral = mode === 'bilateral';
-  const activeLegForSingle = singleLeg || connectedSides[0] || 'IZQ';
+  // Clave de DATOS del único nodo conectado (no la pierna elegida en el toggle).
+  const activeLegForSingle = connectedSides[0] || 'IZQ';
 
   const izqHistoryRaw = liveHistories.IZQ.length > 0 ? liveHistories.IZQ : [0];
   const derHistoryRaw = liveHistories.DER.length > 0 ? liveHistories.DER : [0];
@@ -1076,16 +1091,14 @@ export default function App() {
               {metrics &&
                 Object.entries(metrics.perSide).map(([side, m]) => (
                   <View key={side} style={styles.reportSideBlock}>
-                    {metrics.mode === 'bilateral' && (
-                      <Text
-                        style={[
-                          styles.themeSectionLabel,
-                          { color: colors.textSecondary, textAlign: 'center', marginBottom: 6 },
-                        ]}
-                      >
-                        {SIDE_LABELS[side].toUpperCase()}
-                      </Text>
-                    )}
+                    <Text
+                      style={[
+                        styles.themeSectionLabel,
+                        { color: colors.textSecondary, textAlign: 'center', marginBottom: 6 },
+                      ]}
+                    >
+                      {SIDE_LABELS[side].toUpperCase()}
+                    </Text>
 
                     <View
                       style={[
@@ -1254,7 +1267,7 @@ export default function App() {
 
               <EduSection title="Modo bilateral: índice de simetría" colors={colors}>
                 Con dos nodos conectados (uno por pierna) la app compara el PTA
-                máximo de cada lado y calcula un índice de simetría porcentual:
+                promedio de cada lado y calcula un índice de simetría porcentual:
                 positivo si la pierna derecha absorbió más impacto, negativo si
                 fue la izquierda. Un desbalance marcado puede reflejar
                 compensación tras una lesión unilateral. El umbral usado para

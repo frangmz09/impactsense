@@ -1,0 +1,16 @@
+# Activar con SPRING_PROFILES_ACTIVE=prod. Todas las variables son obligatorias.
+# DATABASE_URL va en formato JDBC, por ejemplo:
+#   jdbc:postgresql://ep-xxxx.sa-east-1.aws.neon.tech/impactsense?sslmode=require
+spring:
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+  jpa:
+    hibernate:
+      # Suficiente para el alcance del TFG. Para un producto real: migraciones con Flyway.
+      ddl-auto: update
+
+impactsense:
+  jwt:
+    secret: ${IMPACTSENSE_JWT_SECRET}
