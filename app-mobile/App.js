@@ -228,7 +228,13 @@ export default function App() {
   // --- Nodos conectados (1 = modo single, 2 = modo bilateral) ---
   const [connectedSides, setConnectedSides] = useState([]); // ej. ['IZQ'] o ['IZQ','DER']
   const [mode, setMode] = useState(null); // 'single' | 'bilateral' | null
-  const [singleLeg, setSingleLeg] = useState(null); // solo relevante en modo single
+  // En modo single, singleLeg es SOLO la etiqueta anatómica que elige el
+  // usuario ("¿en qué pierna lo llevás hoy?"). Los datos siempre se guardan
+  // bajo la clave del nodo (su sufijo de nombre BLE), que puede no coincidir.
+  const [singleLeg, setSingleLeg] = useState(null);
+  // Conexiones BLE iniciadas que todavía no terminaron (ok o error). Evita
+  // decidir el modo antes de que terminen de conectarse los 2 nodos.
+  const [pendingConnections, setPendingConnections] = useState(0);
 
   // --- Valores en vivo, por lado ---
   const [liveValues, setLiveValues] = useState({ IZQ: 0, DER: 0 });
@@ -245,6 +251,7 @@ export default function App() {
     IZQ: { device: null, subscription: null },
     DER: { device: null, subscription: null },
   });
+  const scanTimeoutRef = useRef(null);
   const appStateRef = useRef(appState);
   const thresholdRef = useRef(threshold);
   const connectedSidesRef = useRef(connectedSides);
@@ -271,11 +278,12 @@ export default function App() {
     singleLegRef.current = singleLeg;
   }, [singleLeg]);
 
-  // Cuando termina el escaneo y hay al menos un nodo conectado, pasamos de
-  // DISCONNECTED a IDLE y definimos el modo (single o bilateral) según
-  // cuántos nodos se encontraron.
+  // Cuando termina el escaneo, ya no quedan conexiones en curso y hay al
+  // menos un nodo conectado, pasamos de DISCONNECTED a IDLE y definimos el
+  // modo (single o bilateral) según cuántos nodos quedaron conectados.
   useEffect(() => {
     if (isScanning) return;
+    if (pendingConnections > 0) return;
     if (connectedSides.length === 0) return;
     if (appStateRef.current !== APP_STATE.DISCONNECTED) return;
 
@@ -286,7 +294,7 @@ export default function App() {
       setSingleLeg((prev) => prev || connectedSides[0]);
     }
     setAppState(APP_STATE.IDLE);
-  }, [connectedSides, isScanning]);
+  }, [connectedSides, isScanning, pendingConnections]);
 
   useEffect(() => {
     const setupNotifications = async () => {
@@ -390,6 +398,7 @@ export default function App() {
 
   // --- Conexión a un dispositivo ya encontrado durante el escaneo ---
   const connectToScannedDevice = async (scannedDevice, side) => {
+    setPendingConnections((n) => n + 1);
     try {
       const device = await scannedDevice.connect();
       await device.discoverAllServicesAndCharacteristics();
@@ -417,6 +426,8 @@ export default function App() {
     } catch (error) {
       console.log(`Error de conexión (${side}):`, error);
       alert(`Se perdió la conexión con el sensor${side === 'DER' ? ' (derecho)' : ''}.`);
+    } finally {
+      setPendingConnections((n) => Math.max(0, n - 1));
     }
   };
 
@@ -498,7 +509,9 @@ export default function App() {
 
       // 5. Cerrar el escaneo a los SCAN_WINDOW_MS aunque no se hayan
       // encontrado los 2 nodos (alcanza con 1 para el modo single).
-      setTimeout(() => {
+      if (scanTimeoutRef.current) clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = setTimeout(() => {
+        scanTimeoutRef.current = null;
         bleManager.stopDeviceScan();
         setIsScanning(false);
         if (foundSides.size === 0) {
