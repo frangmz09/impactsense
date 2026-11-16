@@ -22,6 +22,10 @@ import * as Sharing from 'expo-sharing';
 import * as Notifications from 'expo-notifications';
 import { BleManager } from 'react-native-ble-plx';
 import { Buffer } from 'buffer';
+import * as Api from './src/sync/api';
+import { construirPayloadSesion } from './src/sync/colaSesiones';
+import { CuentaModal } from './src/sync/CuentaModal';
+import { ResumenModal } from './src/sync/ResumenModal';
 
 // --- Configuración global de notificaciones ---
 Notifications.setNotificationHandler({
@@ -225,6 +229,16 @@ export default function App() {
   const [athleteName, setAthleteName] = useState('');
   const [isScanning, setIsScanning] = useState(false);
 
+  // --- Cuenta y sincronización con el backend (opcional) ---
+  const syncHabilitada = Api.apiConfigurada();
+  const [cuenta, setCuenta] = useState(null);
+  const [showCuentaModal, setShowCuentaModal] = useState(false);
+  const [showResumenModal, setShowResumenModal] = useState(false);
+  // null | 'enviando' | 'ok' | 'sin-cuenta' | 'sin-conexion' | 'rechazada'
+  const [estadoSync, setEstadoSync] = useState(null);
+  const cuentaRef = useRef(null);
+  const trialStartRef = useRef(null);
+
   // --- Nodos conectados (1 = modo single, 2 = modo bilateral) ---
   const [connectedSides, setConnectedSides] = useState([]); // ej. ['IZQ'] o ['IZQ','DER']
   const [mode, setMode] = useState(null); // 'single' | 'bilateral' | null
@@ -339,6 +353,47 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    cuentaRef.current = cuenta;
+  }, [cuenta]);
+
+  // Al abrir la app: recuperar la cuenta guardada y subir lo que haya quedado pendiente.
+  useEffect(() => {
+    if (!syncHabilitada) return;
+    Api.cargarCuenta()
+      .then((guardada) => {
+        setCuenta(guardada);
+        if (guardada) {
+          Api.sincronizarPendientes(guardada.token).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const subirSesion = async (payload) => {
+    if (!syncHabilitada || !payload) return;
+    setEstadoSync('enviando');
+    try {
+      const token = cuentaRef.current ? cuentaRef.current.token : null;
+      const r = await Api.encolarYSincronizar(payload, token);
+      if (r.requiereLogin) setEstadoSync('sin-cuenta');
+      else if (r.sinConexion || r.pendientes > 0) setEstadoSync('sin-conexion');
+      else if (r.descartadas > 0 && r.enviadas === 0) setEstadoSync('rechazada');
+      else setEstadoSync('ok');
+    } catch (error) {
+      console.warn('No se pudo guardar la sesión para sincronizar:', error);
+      setEstadoSync('sin-conexion');
+    }
+  };
+
+  const MENSAJES_SYNC = {
+    enviando: 'Subiendo a tu historial...',
+    ok: '✓ Guardada en tu historial',
+    'sin-cuenta': 'Guardada en el teléfono: iniciá sesión para subirla a tu historial.',
+    'sin-conexion': 'Sin conexión: quedó guardada y se sube sola más tarde.',
+    rechazada: 'El servidor rechazó esta sesión (datos inválidos).',
+  };
+
   const triggerCriticalImpactNotification = async (side, impactValue) => {
     const now = Date.now();
     const elapsed = now - lastNotificationTimeRef.current[side];
@@ -372,6 +427,10 @@ export default function App() {
   // Procesa la lectura BLE de un nodo (identificado por "side"): actualiza
   // gráficos, calcula VILR y evalúa umbrales para ESE lado en particular.
   const procesarImpactoReal = (side, nuevoValor) => {
+    if (!Number.isFinite(nuevoValor)) {
+      console.warn(`Lectura BLE no numérica descartada (${side}).`);
+      return;
+    }
     setLiveValues((prev) => ({ ...prev, [side]: nuevoValor }));
     setLiveHistories((prev) => ({
       ...prev,
@@ -531,6 +590,8 @@ export default function App() {
     prevValueRef.current = { IZQ: null, DER: null };
     lastNotificationTimeRef.current = { IZQ: 0, DER: 0 };
     setMetrics(null);
+    setEstadoSync(null);
+    trialStartRef.current = Date.now();
     setLiveHistories({ IZQ: [], DER: [] });
     setAppState(APP_STATE.TRIAL);
   };
@@ -595,6 +656,17 @@ export default function App() {
 
     setAppState(APP_STATE.IDLE);
     setShowReportModal(true);
+
+    // El servidor recalcula todas las métricas a partir de estas muestras.
+    subirSesion(
+      construirPayloadSesion({
+        perSide,
+        inicioMs: trialStartRef.current || Date.now(),
+        finMs: Date.now(),
+        umbralG: threshold,
+        etiqueta: athleteName,
+      })
+    );
   };
 
   const closeReportModal = () => {
@@ -791,6 +863,29 @@ export default function App() {
                 Guía
               </Text>
             </TouchableOpacity>
+
+            {syncHabilitada && (
+              <View style={styles.accountRow}>
+                <TouchableOpacity
+                  style={[styles.helpButton, { borderColor: colors.border }]}
+                  onPress={() => setShowCuentaModal(true)}
+                >
+                  <Text style={[styles.helpButtonText, { color: colors.accent }]}>
+                    {cuenta ? cuenta.usuario.nombre : 'Iniciar sesión'}
+                  </Text>
+                </TouchableOpacity>
+                {cuenta && (
+                  <TouchableOpacity
+                    style={[styles.helpButton, { borderColor: colors.border }]}
+                    onPress={() => setShowResumenModal(true)}
+                  >
+                    <Text style={[styles.helpButtonText, { color: colors.accent }]}>
+                      Mi progreso
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
           </View>
 
           <TouchableOpacity
@@ -831,6 +926,26 @@ export default function App() {
             </View>
 
             <View style={styles.headerActions}>
+              {appState === APP_STATE.IDLE && syncHabilitada && cuenta && (
+                <TouchableOpacity
+                  style={[styles.helpButton, { borderColor: colors.border }]}
+                  onPress={() => setShowResumenModal(true)}
+                >
+                  <Text style={[styles.helpButtonText, { color: colors.accent }]}>
+                    Progreso
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {appState === APP_STATE.IDLE && syncHabilitada && !cuenta && (
+                <TouchableOpacity
+                  style={[styles.helpButton, { borderColor: colors.border }]}
+                  onPress={() => setShowCuentaModal(true)}
+                >
+                  <Text style={[styles.helpButtonText, { color: colors.accent }]}>
+                    Cuenta
+                  </Text>
+                </TouchableOpacity>
+              )}
               {appState === APP_STATE.IDLE && (
                 <TouchableOpacity
                   style={[styles.helpButton, { borderColor: colors.border }]}
@@ -1087,6 +1202,32 @@ export default function App() {
               Reporte de Medición
             </Text>
 
+            {estadoSync && (
+              <TouchableOpacity
+                disabled={estadoSync !== 'sin-cuenta'}
+                onPress={() => {
+                  setShowReportModal(false);
+                  setShowCuentaModal(true);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.syncStatus,
+                    {
+                      color:
+                        estadoSync === 'ok'
+                          ? colors.successText
+                          : estadoSync === 'rechazada'
+                          ? colors.dangerText
+                          : colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {MENSAJES_SYNC[estadoSync]}
+                </Text>
+              </TouchableOpacity>
+            )}
+
             <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
               {metrics &&
                 Object.entries(metrics.perSide).map(([side, m]) => (
@@ -1314,6 +1455,29 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      {syncHabilitada && (
+        <CuentaModal
+          visible={showCuentaModal}
+          onClose={() => setShowCuentaModal(false)}
+          cuenta={cuenta}
+          onCuentaCambiada={setCuenta}
+          colors={colors}
+        />
+      )}
+
+      {syncHabilitada && (
+        <ResumenModal
+          visible={showResumenModal}
+          onClose={() => setShowResumenModal(false)}
+          cuenta={cuenta}
+          onSesionVencida={() => {
+            Api.cerrarSesion().catch(() => {});
+            setCuenta(null);
+          }}
+          colors={colors}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -1341,6 +1505,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   connectButton: { paddingVertical: 14, paddingHorizontal: 36, borderRadius: 12 },
+  accountRow: { flexDirection: 'row', gap: 8 },
+  syncStatus: { fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: -4 },
   scanHint: {
     fontSize: 11,
     textAlign: 'center',
