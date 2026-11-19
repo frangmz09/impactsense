@@ -23,4 +23,9 @@ constexpr int MPU_ADDR = 0x68;
 constexpr float UMBRAL_PASO = 1.5;   // g  - Fuerza mínima para capturar zancada
 constexpr int TIEMPO_COOLDOWN = 200; // ms - Ventana de bloqueo post-impacto
 
+// --- Ajuste de escala por nodo (docs/guia-fabricacion-nodos.md, prueba de concordancia) ---
+// 1.0 = sin corrección. Solo se cambia en el nodo DER si la prueba de concordancia
+// entre nodos da un sesgo mayor al 3 %: FACTOR_ESCALA = PTA prom. IZQ / PTA prom. DER.
+constexpr float FACTOR_ESCALA = 1.0;
+
 #endif

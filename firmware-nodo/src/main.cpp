@@ -93,6 +93,10 @@ void setup() {
   }
   gravedad_base = suma_gravedad / muestras;
   Serial.println("Calibración completada. Nodo listo para adquisición.");
+  Serial.print("Nodo: ");
+  Serial.println(NODE_SIDE);
+  Serial.print("gravedad_base (g): ");  // con el nodo quieto debería dar cerca de 1,000
+  Serial.println(gravedad_base, 4);
 }
 
 void loop() {
@@ -111,7 +115,7 @@ void loop() {
     float z = AcZ / 2048.0;
 
     float magnitud_total = sqrt(x*x + y*y + z*z);
-    float impacto_neto = abs(magnitud_total - gravedad_base);
+    float impacto_neto = abs(magnitud_total - gravedad_base) * FACTOR_ESCALA;
 
     unsigned long tiempo_actual = millis();
 

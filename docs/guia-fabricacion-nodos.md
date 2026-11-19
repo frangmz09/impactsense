@@ -1,0 +1,188 @@
+# Guía de fabricación — nodos ImpactSense (IZQ y DER)
+
+Nov 17, 2026 · Fran
+
+> Copia en el repo del documento vivo: https://claude.ai/artifact/JtAjGF6JDk2TNN929kXQGQ (actualizada el 19/11/2026). Si cambia uno, actualizar el otro.
+
+Dos nodos idénticos, armados en placa perforada soldada, con el mismo hardware y firmware que el prototipo ya validado; lo único que cambia entre ellos es la identidad IZQ/DER.
+
+## Decisiones de diseño
+
+Se mantiene exactamente la electrónica del prototipo validado en el paper; lo que cambia es cómo se arma (soldado, no en protoboard) y que ahora son dos.
+
+- **Mismo hardware que el prototipo:** ESP32-C3 SuperMini + MPU6050 (módulo GY-521) + cargador TP4056 + LiPo. No conviene pasar al BMI270 ahora: exige reescribir el driver y los resultados dejarían de ser comparables con los del paper.
+- **Los dos nodos idénticos:** mismo modelo de cada módulo (idealmente del mismo vendedor y compra), misma batería, misma carcasa y misma correa. Si un nodo difiere del otro, el índice de simetría mide la diferencia de hardware y no la de las piernas.
+- **Soldado en placa perforada, nunca protoboard:** la carcasa recibe picos de más de 20 g en cada zancada; los contactos de un protoboard se aflojan y generan lecturas falsas o reinicios.
+- **Mismos pines que el firmware actual:** SDA en GPIO2 y SCL en GPIO4 (`firmware-nodo/src/config.h`). Es el cableado que ya funcionó; no hace falta tocar el código salvo la identidad del nodo.
+- **El interruptor también protege el USB:** la SuperMini acepta de 3,3 a 6 V en su pin 5V, pero no se debe conectar el USB-C y el pin 5V al mismo tiempo. Regla fija: **para conectar el USB de la placa, interruptor en OFF**.
+- **Diferencia esperable entre sensores:** el MPU6050 tiene una tolerancia de sensibilidad de ±3 % de fábrica, así que dos nodos pueden diferir hasta \~6 %. Por eso la guía incluye una prueba de concordancia antes de medir simetría: ese valor es el piso de resolución del índice y va en el paper.
+
+## Lista de compras
+
+Cantidades para dos nodos más un repuesto de lo que se suele dañar al soldar. Los términos de búsqueda son para MercadoLibre.
+
+| Componente | Cantidad | Qué buscar | Nota |
+| --- | --- | --- | --- |
+| ESP32-C3 SuperMini | 3 | "ESP32-C3 Super Mini" | La misma placa del prototipo |
+| MPU6050 (módulo GY-521) | 3 | "MPU6050 GY-521" | Los tres del mismo vendedor y la misma compra |
+| Cargador TP4056 USB-C **con protección** | 3 | "TP4056 tipo C con protección" | Tiene que tener 6 pads: IN+, IN−, B+, B−, OUT+, OUT−. La versión de 4 pads no protege la batería |
+| Batería LiPo 3,7 V de \~500 mAh | 2 | "LiPo 3.7V 500mAh 503035" | El mismo modelo en los dos nodos |
+| Interruptor deslizante SPDT miniatura | 4 | "switch deslizante SS12D00" | Igual al del prototipo |
+| Placa perforada | 1 de 5 × 7 cm | "placa experimental perforada 5x7" | Se corta un trozo por nodo |
+| Resistencia de 3 kΩ (SMD 0805) | 3 | "resistencia 3K 0805" | Para bajar la corriente de carga (ver abajo) |
+| Cable de silicona 26–30 AWG | 1 m en 2 o 3 colores | "cable silicona 28 AWG" | Flexible: no se corta con la vibración |
+| Tornillos M2 × 6 mm con tuerca | 8 | "tornillo M2 6mm" | Para fijar el GY-521 a la carcasa |
+| Correa elástica con velcro | 2 | "banda elástica velcro 30 mm" | La misma en los dos nodos |
+| Filamento TPU 95A | 1 rollo (o servicio de impresión) | "filamento TPU 95A" | Ver la sección de carcasa |
+| Varios | — | Estaño, flux, termocontraíble, cinta de papel para rotular | — |
+
+Herramientas: soldador de punta fina, multímetro y un cable USB-C **de datos** (los de solo carga no sirven para flashear).
+
+**Corriente de carga.** El TP4056 viene configurado de fábrica para cargar a 1 A (resistencia R\_PROG de 1,2 kΩ, suele estar marcada "122"). Para una LiPo de 500 mAh eso es 2C: calienta la batería y le acorta la vida. Según la tabla del fabricante, con 3 kΩ la carga baja a 400 mA y con 4 kΩ a 300 mA. Reemplazar esa resistencia por una de 3 kΩ deja la carga por debajo de 1C. Si no la cambiás, cargá siempre supervisado y nunca de noche.
+
+**Dato a corregir en el paper:** el texto dice LiPo de 500 mAh y la tabla del BOM dice 300 mAh. Definí cuál usás ahora y dejá un solo valor.
+
+## Conexiones
+
+Igual en los dos nodos. Los pines del sensor coinciden con `PIN_SDA 2`, `PIN_SCL 4` y `MPU_ADDR 0x68` de `config.h`; en la SuperMini los pines están rotulados con el número de GPIO.
+
+```
+ LiPo +  ──► TP4056 B+                 TP4056 OUT+ ──► interruptor (central)
+ LiPo −  ──► TP4056 B−                 interruptor (lateral) ──► SuperMini 5V
+                                       TP4056 OUT− ──► SuperMini GND
+
+ SuperMini 3V3   ──► GY-521 VCC
+ SuperMini GND   ──► GY-521 GND  ◄── GY-521 AD0   (dirección 0x68)
+ SuperMini GPIO2 ──► GY-521 SDA
+ SuperMini GPIO4 ──► GY-521 SCL
+                     GY-521 INT, XDA, XCL: sin conectar
+
+ Carga: siempre por el USB-C del TP4056.  Flasheo: USB-C de la SuperMini con el interruptor en OFF.
+```
+
+La batería llega a la placa solo a través del TP4056 y del interruptor. Los dos GND de la SuperMini del dibujo son el mismo pin.
+
+| Desde | Hacia | Nota |
+| --- | --- | --- |
+| LiPo + (rojo) | TP4056 B+ |  |
+| LiPo − (negro) | TP4056 B− |  |
+| TP4056 OUT+ | Interruptor, pata central |  |
+| Interruptor, pata lateral | SuperMini 5V | En ON la batería alimenta la placa |
+| TP4056 OUT− | SuperMini GND | Usar OUT− y no B−: así la protección del módulo corta si la batería se descarga de más |
+| SuperMini 3V3 | GY-521 VCC | Igual que en el prototipo |
+| SuperMini GND | GY-521 GND |  |
+| SuperMini GPIO2 | GY-521 SDA | El GY-521 trae resistencias de pull-up, que dejan GPIO2 en alto al arrancar |
+| SuperMini GPIO4 | GY-521 SCL |  |
+| GY-521 AD0 | GND | Fija la dirección 0x68 |
+| GY-521 INT, XDA, XCL | Sin conectar |  |
+
+La batería nunca va directo al pin 3V3: una LiPo cargada da 4,2 V. La carga se hace siempre por el USB-C del TP4056, no por el de la SuperMini.
+
+## Armado paso a paso
+
+Cada etapa termina con una prueba: si algo falla, falla en una sola pieza y no en el nodo terminado. Hacé el primer nodo completo y después el segundo, igual.
+
+**Etapa 0 — Probar antes de soldar**
+
+- [ ] Rotular con cinta de papel "IZQ" y "DER" cada SuperMini, GY-521, TP4056 y batería. Los repuestos van aparte.
+- [ ] Flashear la SuperMini IZQ con `NODE_SIDE "IZQ"` y la DER con `NODE_SIDE "DER"` (ver Firmware).
+- [ ] Conectar el GY-521 con cables dupont, alimentado solo por USB y sin batería. En el monitor serie tiene que aparecer "Calibración completada" y, al golpear suave la mesa, "IMPACTO REGISTRADO".
+- [ ] Desde la app, conectar: tiene que aparecer el nodo con su sufijo (`_IZQ` o `_DER`).
+
+**Etapa 1 — Energía**
+
+- [ ] Recomendado: reemplazar la R\_PROG del TP4056 por la de 3 kΩ.
+- [ ] Soldar la LiPo a B+ y B−, revisando la polaridad dos veces, y aislar con termocontraíble.
+- [ ] Medir entre OUT+ y OUT−: entre 3,6 y 4,2 V.
+- [ ] Cargar por el USB-C del TP4056: LED rojo mientras carga, azul o verde al terminar. La batería no debe calentarse.
+
+**Etapa 2 — Montaje en placa perforada**
+
+- [ ] Cortar el trozo de placa más chico que entre en la carcasa. Ubicar la SuperMini con su USB-C hacia un borde, para poder flashear sin desarmar.
+- [ ] Soldar la SuperMini y el GY-521 con pines soldados (sin zócalos). El GY-521 tiene que quedar plano y firme: es el que mide.
+- [ ] Cablear con el cable de silicona, tramos cortos (menos de 5 cm para SDA y SCL).
+- [ ] Ubicar el interruptor en un borde, accesible desde afuera de la carcasa.
+
+**Etapa 3 — Primer encendido**
+
+- [ ] Con el interruptor en OFF, medir continuidad entre 5V y GND de la SuperMini: no tiene que haber corto.
+- [ ] Interruptor en ON: se encienden los LED de la SuperMini y del GY-521, y en el pin 3V3 se miden entre 3,2 y 3,4 V.
+- [ ] Interruptor en OFF, conectar el USB y repetir la prueba del monitor serie de la etapa 0.
+- [ ] Desconectar el USB, interruptor en ON y conectar desde la app usando solo la batería.
+- [ ] Opcional, para el paper: medir el consumo con el multímetro en serie entre OUT+ y el interruptor. Autonomía aproximada = capacidad (mAh) ÷ consumo (mA).
+
+## Pruebas y validación
+
+Estas tres pruebas convierten los nodos nuevos en datos defendibles para la Tabla IV del paper. Hacelas en este orden y guardá el CSV de cada una.
+
+**1. Concordancia entre nodos (antes de medir simetría).** Fijá los dos nodos juntos con cinta sobre un taco de madera y dejalo caer 20 veces desde la misma altura (unos 10 cm) sobre una superficie dura, con la app en modo bilateral. Como los dos reciben el mismo golpe, el índice de simetría del reporte debería dar cerca de 0: lo que dé es el sesgo entre nodos.
+
+- Si |SI| es de 3 % o menos, los nodos concuerdan.
+- Si es mayor, aplicá el factor de escala de la sección Firmware y repetí la prueba.
+- El valor final va en el paper como "sesgo entre nodos": es el mínimo de asimetría que el sistema puede distinguir.
+
+**2. Intercambio de piernas.** Dos corridas iguales (mismo recorrido, ritmo y calzado, al menos 10 minutos): en la primera, el nodo IZQ en la pierna izquierda; en la segunda, los nodos cambiados. La app etiqueta por nodo, así que con los dos índices (SI₁ y SI₂) se separan las dos causas:
+
+- Asimetría real entre piernas ≈ (SI₁ − SI₂) / 2
+- Sesgo de hardware ≈ (SI₁ + SI₂) / 2
+
+Si el sesgo que sale acá coincide con el de la prueba 1, el método queda validado. Es un resultado concreto para mostrar en la defensa.
+
+**3. Campo y comparación con el prototipo.** Corré a ritmo estable (5:30 min/km, asfalto) como en el paper: el PTA de cada pierna debería caer en el rango de 4,2 a 7,5 g. Si los valores salen claramente más bajos, la carcasa nueva está amortiguando el impacto (ver Carcasa). Para la Tabla IV hacen falta al menos tres corridas bilaterales de 10 minutos o más.
+
+## Carcasa y fijación
+
+El TPU responde al pedido de Diego (más cómodo y resistente que el PETG), pero es flexible: si el sensor queda "flotando" en material blando, la carcasa amortigua el golpe y se pierde el acoplamiento rígido, que es la base del paper. Se resuelve con el diseño:
+
+- **Sensor atornillado a la base:** el GY-521 va fijado con dos tornillos M2 a la cara que apoya sobre la tibia. Esa base tiene que ser plana, fina (unos 2 mm) y con 100 % de relleno, así localmente se comporta como rígida.
+- **Nada suelto adentro:** la batería y el TP4056 van pegados con cinta doble faz. Si algo golpetea, genera picos falsos.
+- **Aberturas:** USB-C del TP4056 (carga), USB-C de la SuperMini (flasheo), interruptor y pasantes para la correa.
+- **Las dos carcasas iguales:** mismo archivo y mismos parámetros de impresión (relleno, paredes, altura de capa).
+- **Impresión del TPU:** lo ideal es un extrusor directo (direct drive), velocidad baja (20 a 30 mm/s) y poca retracción. Con un extrusor Bowden suele fallar; en ese caso conviene un servicio de impresión.
+
+Control: la prueba 3 de la sección anterior muestra si la carcasa amortigua. Si el PTA en carrera estable sale claramente por debajo de 4,2 a 7,5 g, la alternativa es una base rígida de PETG con el sensor y una cubierta de TPU encima, que mantiene la comodidad sin perder el acoplamiento.
+
+Cuando tengas la placa soldada, medila (largo, ancho y alto, con la batería) y armo el modelo paramétrico de la carcasa en OpenSCAD.
+
+## Firmware
+
+**Flasheo de cada nodo.** El firmware es el mismo; solo cambia una línea de `firmware-nodo/src/config.h`.
+
+1. Interruptor en OFF y USB-C de la SuperMini conectado a la PC.
+2. Poner `#define NODE_SIDE "IZQ"` y subir con PlatformIO (Upload).
+3. Cambiar la placa, poner `#define NODE_SIDE "DER"` y subir de nuevo.
+4. Volver la línea a `"IZQ"` en el repo, que es el valor por defecto.
+5. Verificar desde la app que cada nodo aparezca con su sufijo correcto.
+
+**Cambio recomendado: imprimir la calibración.** Después de `Serial.println("Calibración completada...")` en `main.cpp`, agregar:
+
+```cpp
+Serial.print("gravedad_base (g): ");
+Serial.println(gravedad_base, 4);
+```
+
+Con el nodo quieto debería dar cerca de 1,000. Anotá el valor de cada nodo: si difieren bastante entre sí, anticipa el sesgo que va a medir la prueba de concordancia.
+
+**Cambio opcional: factor de escala por nodo.** Solo si la prueba de concordancia da un sesgo mayor al 3 %. En `config.h`:
+
+```cpp
+constexpr float FACTOR_ESCALA = 1.0; // IZQ queda en 1.0
+```
+
+Y en `main.cpp`, donde se calcula el impacto:
+
+```cpp
+float impacto_neto = abs(magnitud_total - gravedad_base) * FACTOR_ESCALA;
+```
+
+Para el nodo DER, FACTOR\_ESCALA = PTA promedio del IZQ ÷ PTA promedio del DER, tomados del CSV de la prueba de concordancia. Si se aplica, hay que mencionarlo en el paper.
+
+Estado (19/11): los dos cambios ya están aplicados en el repo. `main.cpp` imprime el lado del nodo y `gravedad_base`, y `config.h` tiene `FACTOR_ESCALA = 1.0`, que no altera nada hasta que la prueba de concordancia indique otro valor.
+
+## Fuentes
+
+- [ESP32-C3 SuperMini — Makerguides](https://www.makerguides.com/esp32-c3-supermini-board/): alimentación de 3,3 a 6 V por el pin 5V y advertencia de no conectar USB-C y 5V a la vez.
+- [ESP32-C3 Super Mini — espboards](https://www.espboards.dev/esp32/esp32-c3-super-mini/): pinout y nota sobre GPIO2 como pin de arranque.
+- [Boot Mode Selection — esptool (Espressif)](https://docs.espressif.com/projects/esptool/en/latest/esp32c3/advanced-topics/boot-mode-selection.html): pines de arranque del ESP32-C3.
+- [MPU-6000/MPU-6050 Product Specification](https://alliance.seas.upenn.edu/~medesign/wiki/uploads/Guides/MPU6050_datasheet.pdf), tabla 6.2: tolerancia de sensibilidad de ±3 % y 2048 LSB/g en ±16 g.
+- [TP4056 datasheet](https://dlnmh9ip6v2uc.cloudfront.net/datasheets/Prototyping/TP4056.pdf): tabla R\_PROG a corriente de carga (1,2 kΩ = 1000 mA; 3 kΩ = 400 mA; 4 kΩ = 300 mA).
