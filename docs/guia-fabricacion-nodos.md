@@ -42,6 +42,32 @@ Herramientas: soldador de punta fina, multímetro y un cable USB-C **de datos** 
 
 **Dato a corregir en el paper:** el texto dice LiPo de 500 mAh y la tabla del BOM dice 300 mAh. Definí cuál usás ahora y dejá un solo valor.
 
+### Dónde comprar y precios (relevado el 19/11/2026)
+
+Precios en pesos, con impuestos, tal como figuraban el 19/11. Varían seguido: confirmá precio y stock antes de pagar. No incluyen envío.
+
+| Componente | Cantidad | Dónde | Precio | Subtotal | Alternativas |
+| --- | --- | --- | --- | --- | --- |
+| ESP32-C3 SuperMini | 3 | [Unoelectro](https://www.unoelectro.com.ar/search/?q=esp32+c3) (Lanús, web propia) | $5.467 c/u | $16.401 | [MercadoLibre](https://listado.mercadolibre.com.ar/esp32-c3-super-mini) desde $7.300; [JJ Robótica](https://www.jjrobotica.com.ar/microcontroladores/esp32-y-esp8266/esp32-c3-super-mini) $8.500 |
+| TP4056 USB-C con protección | 3 | [Unoelectro](https://www.unoelectro.com.ar/productos/modulo-tp4056-bateria-litio-proteccion-tipo-c-unoelectro/) (mismo pedido que las placas) | $1.230 c/u | $3.690 | [Nubbeo](https://www.nubbeo.com.ar/productos/cargador-bateria-litio-ion-3-7v-tp4056-usb-c-con-proteccion-nubbeo/) $1.649; [MercadoLibre](https://listado.mercadolibre.com.ar/tp4056-tipo-c-proteccion) desde $3.349 |
+| MPU6050 (GY-521) | 3 | [TodoMicro](https://www.todomicro.com.ar/sensores/176-acelerometro-y-giroscopio-mpu-6050.html) (retiro gratis en 4 sucursales de CABA) | $6.119 c/u | $18.358 | [MercadoLibre](https://listado.mercadolibre.com.ar/mpu6050-gy-521) $6.580 (varios vendedores); [Hobbytronica](https://hobbytronica.com.ar/productos/modulo-acelerometro-giroscopio-gy-521-mpu-6050) $3.800, sin stock |
+| LiPo 3,7 V \~500 mAh | 2 | [MercadoLibre](https://listado.mercadolibre.com.ar/bateria-lipo-503035): 520 mAh, formato 652535 (6,5 × 25 × 35 mm) | $24.490 c/u | $48.980 | 500 mAh 701855 (7 × 18 × 55 mm) $25.300; 300 mAh desde $7.399 |
+| Interruptor deslizante 3 pines | 1 pack × 5 | [MercadoLibre](https://listado.mercadolibre.com.ar/switch-deslizante-mini-3-pines) | $5.189 | $5.189 | Pack × 3: $4.499 (alcanza justo, sin repuesto) |
+| Placa perforada 5 × 7 cm | 1 | [Hipercom](https://hipercom.com.ar/producto/placa-experimental-pcb-perforada-5x7-doble-fr4-proto-ptec/) (doble faz FR4, Ezeiza) | $2.350 | $2.350 | [Unibot](https://www.unibot.com.ar/productos/placa-pcb-experimental-perforada-7x5cm/) $2.440; [MercadoLibre](https://listado.mercadolibre.com.ar/placa-experimental-perforada-5x7) desde $2.829 |
+| Resistencia 3 kΩ SMD 0805 | 1 pack × 10 | [MercadoLibre](https://listado.mercadolibre.com.ar/resistencia-3k-smd-0805) | $3.927 | $3.927 | Pack × 100: $9.735 |
+| Cable fino para el cableado interno | 1 pack × 40 | [MercadoLibre](https://listado.mercadolibre.com.ar/cable-multifilar-fino-colores-arduino-rollo): cables dupont, se cortan los conectores | $3.990 | $3.990 | El de silicona 28 AWG solo aparece importado (desde \~$20.000) |
+| Tornillos M2 × 6 mm | 1 pack × 50 | [MercadoLibre](https://listado.mercadolibre.com.ar/tornillos-m2-6mm-tuercas) | $13.000 | $13.000 | Pack × 25: $15.639 |
+| Elástico 25 mm + abrojo 25 mm | 1 rollo de cada uno | [MercadoLibre](https://listado.mercadolibre.com.ar/cinta-elastica-con-abrojo-25mm) | $7.778 + $11.139 | $18.917 | En una mercería se compra por metro (no relevado) |
+| Filamento TPU 1,75 mm | 0,5 kg | [i3D Tienda](https://www.i3dtienda.com.ar/filamentos/materiales/tpu-flex/): 3n3 TPU FLEX | $21.990 | $21.990 | PrintaLot FLEX 96A desde $24.990; Hellbot TPU 95A 1 kg $35.900, sin stock; [MercadoLibre](https://listado.mercadolibre.com.ar/filamento-tpu-95a-1.75) Sunlu 95A 1 kg $55.000 |
+| Estaño 0,8 mm + termocontraible | 1 + 1 kit | [MercadoLibre](https://listado.mercadolibre.com.ar/estaño-0.8mm-con-flux): tubo 16 g; kit de 580 termocontraibles | $7.383 + $14.109 | $21.492 | Si ya tenés estaño, salteá esta fila |
+
+**Total estimado: \~$178.000 más envíos.** Electrónica: $102.885. Correa, tornillos y TPU: $53.907. Consumibles: $21.492.
+
+- **Dos pedidos rinden más:** Unoelectro (placas y cargadores) y TodoMicro (sensores, con retiro gratis en CABA). Lo demás, por MercadoLibre, idealmente al mismo vendedor para juntar envíos.
+- **La batería es lo más caro.** Con dos LiPo de 300 mAh (\~$7.400 c/u) el total baja unos $34.000, pero se acorta la autonomía. Cualquiera de las dos opciones cierra la diferencia 500/300 mAh del paper: elegí una y corregí el texto. No verifiqué si las LiPo listadas traen protección o conector JST; el TP4056 con protección cubre lo primero.
+- **Antes de comprar el TP4056,** fijate en la foto que tenga los 6 pads (IN+, IN−, B+, B−, OUT+, OUT−). En Unoelectro el stock aparecía contradictorio.
+- **TPU:** cada carcasa usa pocos gramos. Si no imprimís vos, un servicio de impresión puede salir más barato que comprar una bobina.
+
 ## Conexiones
 
 Igual en los dos nodos. Los pines del sensor coinciden con `PIN_SDA 2`, `PIN_SCL 4` y `MPU_ADDR 0x68` de `config.h`; en la SuperMini los pines están rotulados con el número de GPIO.
@@ -177,7 +203,7 @@ float impacto_neto = abs(magnitud_total - gravedad_base) * FACTOR_ESCALA;
 
 Para el nodo DER, FACTOR\_ESCALA = PTA promedio del IZQ ÷ PTA promedio del DER, tomados del CSV de la prueba de concordancia. Si se aplica, hay que mencionarlo en el paper.
 
-Estado (19/11): los dos cambios ya están aplicados en el repo. `main.cpp` imprime el lado del nodo y `gravedad_base`, y `config.h` tiene `FACTOR_ESCALA = 1.0`, que no altera nada hasta que la prueba de concordancia indique otro valor.
+Estado (19/11): los dos cambios ya están aplicados en el repo (commit e451b48). main.cpp imprime el lado del nodo y gravedad\_base, y config.h tiene FACTOR\_ESCALA = 1.0, que no altera nada hasta que la prueba de concordancia indique otro valor. Copia de esta guía en el repo: TFG-Telemetria-IoT/docs/guia-fabricacion-nodos.md.
 
 ## Fuentes
 
