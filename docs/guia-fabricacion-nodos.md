@@ -2,7 +2,7 @@
 
 Nov 17, 2026 · Fran
 
-> Copia en el repo del documento vivo: https://claude.ai/artifact/JtAjGF6JDk2TNN929kXQGQ (actualizada el 19/11/2026). Si cambia uno, actualizar el otro.
+> Copia en el repo del documento vivo: https://claude.ai/artifact/JtAjGF6JDk2TNN929kXQGQ (actualizada el 20/11/2026). Si cambia uno, actualizar el otro.
 
 Dos nodos idénticos, armados en placa perforada soldada, con el mismo hardware y firmware que el prototipo ya validado; lo único que cambia entre ellos es la identidad IZQ/DER.
 
@@ -67,6 +67,55 @@ Precios en pesos, con impuestos, tal como figuraban el 19/11. Varían seguido: c
 - **La batería es lo más caro.** Con dos LiPo de 300 mAh (\~$7.400 c/u) el total baja unos $34.000, pero se acorta la autonomía. Cualquiera de las dos opciones cierra la diferencia 500/300 mAh del paper: elegí una y corregí el texto. No verifiqué si las LiPo listadas traen protección o conector JST; el TP4056 con protección cubre lo primero.
 - **Antes de comprar el TP4056,** fijate en la foto que tenga los 6 pads (IN+, IN−, B+, B−, OUT+, OUT−). En Unoelectro el stock aparecía contradictorio.
 - **TPU:** cada carcasa usa pocos gramos. Si no imprimís vos, un servicio de impresión puede salir más barato que comprar una bobina.
+
+### Checklist de compra (carritos armados el 19/11)
+
+Los carritos ya están armados en tu Chrome, sin pagar. Los vendedores de MercadoLibre son otros que los de la tabla de arriba: están elegidos para que casi todo tenga envío gratis (un vendedor no cobra envío desde $15.000 de compra).
+
+**Antes de pagar**
+
+- [ ] Elegir la batería y comprar las dos iguales: 902030 de 500 mAh ($9.889 c/u, la más barata) o 652535 de 520 mAh ($24.490 c/u).
+- [ ] Unoelectro: calcular el envío con tu código postal, o elegir retiro en Lanús (Catamarca 2413, lunes a viernes de 9 a 14).
+- [ ] TodoMicro: elegir la sucursal de retiro. Si no querés ir, los MPU6050 de CYBEROFICE en MercadoLibre salen unos $1.400 más y llegan con envío gratis.
+- [ ] Confirmar precio y stock en cada carrito: son del 19/11.
+- [ ] Confirmar que tenés soldador de punta fina, multímetro y un cable USB-C de datos.
+
+**Unoelectro (web) — $20.091 más envío**
+
+- [ ] 3 × [ESP32-C3 SuperMini USB-C](https://www.unoelectro.com.ar/productos/placa-de-desarrollo-esp32-c3-super-mini-usb-c-1ulhi/) — $5.467 c/u
+- [ ] 3 × [TP4056 USB-C con protección](https://www.unoelectro.com.ar/productos/modulo-tp4056-bateria-litio-proteccion-tipo-c-unoelectro/) — $1.230 c/u
+
+**TodoMicro (web, retiro gratis en CABA) — $21.743**
+
+- [ ] 3 × [MPU6050 GY-521](https://www.todomicro.com.ar/sensores/176-acelerometro-y-giroscopio-mpu-6050.html) — $6.119 c/u
+- [ ] 1 × [pack de 40 cables dupont macho-macho de 20 cm](https://www.todomicro.com.ar/175-cables-macho-macho-20cm-40-unidades.html) — $3.385
+
+**MercadoLibre (un solo pago) — $39.883 con envío**
+
+- [ ] ELUMILED: 5 llaves corredera de 3 pines — $5.189
+- [ ] ELUMILED: placa experimental fenólica de 10 × 6 cm (alcanza para los dos nodos) — $10.530. Con las llaves, envío gratis.
+- [ ] ELECTROBENSA: estaño 60/40 de 0,8 mm, tubo de 16 g — $7.383
+- [ ] ELECTROBENSA: termocontraíble de 2 mm, rollo de 10 m — $7.862. Con el estaño, envío gratis.
+- [ ] CYBEROFICE: resistencias de 3 kΩ SMD 0805, pack × 10 — $3.927, más $4.990 de envío
+
+**Baterías (MercadoLibre, con "Comprar ahora")**
+
+Las LiPo no se pueden agregar al carrito: el envío se arregla con el vendedor.
+
+- [ ] 2 × LiPo del mismo modelo y vendedor: [902030 de 500 mAh](https://www.mercadolibre.com.ar/up/MLAU135123978) o [652535 de 520 mAh](https://www.mercadolibre.com.ar/up/MLAU134768745), las dos de Tecnoliveusa (Río Cuarto, Córdoba).
+- [ ] Preguntarle al vendedor el costo de envío, si la batería trae placa de protección y qué conector tiene.
+
+**En persona**
+
+- [ ] Mercería: elástico y abrojo de 25 mm. Para dos correas alcanza con alrededor de 1 m de elástico y 30 cm de abrojo; medí tu pantorrilla antes.
+- [ ] Bulonería: 8 tornillos M2 × 6 mm con tuerca.
+
+**Al recibir**
+
+- [ ] Contar todo y rotular IZQ, DER y repuesto (etapa 0 del armado).
+- [ ] Revisar que los TP4056 tengan los 6 pads y que los tres MPU6050 sean iguales.
+- [ ] Medir cada LiPo con el multímetro antes de soldar: entre 3,6 y 4,2 V.
+- [ ] Corregir en el paper la capacidad de la batería según la que compraste (hoy dice 500 mAh en el texto y 300 mAh en la tabla).
 
 ## Conexiones
 
