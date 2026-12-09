@@ -8,6 +8,12 @@ function fmt(valor, decimales = 1) {
   return valor === null || valor === undefined ? '—' : Number(valor).toFixed(decimales);
 }
 
+// Carga de impacto: miles de g, ej. 14.800 -> "14,8 mil".
+function fmtMiles(valor) {
+  if (valor === null || valor === undefined) return '—';
+  return `${(valor / 1000).toLocaleString('es-AR', { maximumFractionDigits: 1 })} mil`;
+}
+
 function fmtVariacion(valor) {
   if (valor === null || valor === undefined) return 'sin semana anterior';
   return `${valor > 0 ? '+' : ''}${valor.toFixed(0)}% vs. semana anterior`;
@@ -80,7 +86,44 @@ export function ResumenModal({ visible, onClose, cuenta, onSesionVencida, colors
                 <Text style={[styles.texto, { color: colors.textSecondary }]}>
                   Zancadas en zona de riesgo: {fmt(actual.pctZancadasRiesgo, 0)}%
                 </Text>
+                {actual.cadenciaPpm != null && (
+                  <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                    Cadencia: {fmt(actual.cadenciaPpm, 0)} pasos/min
+                  </Text>
+                )}
               </View>
+
+              {panel.carga && (
+                <View style={[styles.bloque, { borderColor: colors.border }]}>
+                  <Text style={[styles.etiqueta, { color: colors.textSecondary }]}>CARGA DE IMPACTO</Text>
+                  <Text style={[styles.texto, { color: colors.textPrimary, fontWeight: '700' }]}>
+                    Últimos 7 días: {fmtMiles(panel.carga.ultimos7Dias)}
+                  </Text>
+                  <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                    {panel.carga.ratioAgudaCronica != null
+                      ? `${fmt(panel.carga.ratioAgudaCronica, 2)} veces tu promedio semanal del último mes`
+                      : 'Con 3 semanas de mediciones se compara con tu promedio del mes.'}
+                  </Text>
+                  <Text style={[styles.aviso, { color: colors.textSecondary }]}>
+                    Suma del PTA de todas tus zancadas: combina cuánto corriste y qué tan fuerte impactaste.
+                  </Text>
+                </View>
+              )}
+
+              {panel.plan && (
+                <View style={[styles.bloque, { borderColor: colors.border }]}>
+                  <Text style={[styles.etiqueta, { color: colors.textSecondary }]}>PLAN DE REENTRENAMIENTO</Text>
+                  <Text style={[styles.texto, { color: colors.textPrimary, fontWeight: '700' }]}>
+                    {panel.plan.sesionesCompletadas} de 8 sesiones · objetivo {fmt(panel.plan.objetivoG)} g
+                  </Text>
+                  <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                    PTA inicial {fmt(panel.plan.ptaInicial)} g
+                    {panel.plan.reduccionPct != null
+                      ? ` · última sesión ${panel.plan.reduccionPct >= 0 ? '−' : '+'}${fmt(Math.abs(panel.plan.reduccionPct), 0)} %`
+                      : ''}
+                  </Text>
+                </View>
+              )}
 
               {panel.consejos.map((c) => {
                 const col = colorNivel(c.nivel);

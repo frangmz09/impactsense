@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "TfgApp",
+    "name": "ImpactSense",
     "slug": "TfgApp",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -29,10 +29,9 @@
         {
           "isBackgroundEnabled": true,
           "modes": [
-            "peripheral",
             "central"
           ],
-          "bluetoothAlwaysPermission": "Permite a la app conectar con el sensor de impacto TFG."
+          "bluetoothAlwaysPermission": "ImpactSense usa Bluetooth para conectarse con los sensores de impacto."
         }
       ]
     ],
@@ -43,8 +42,10 @@
           "bluetooth-central",
           "remote-notification"
         ],
-        "NSBluetoothAlwaysUsageDescription": "Esta app necesita acceso a Bluetooth para conectarse con el sensor de impacto biomecánico."
-      }
+        "NSBluetoothAlwaysUsageDescription": "ImpactSense usa Bluetooth para conectarse con los sensores de impacto.",
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "bundleIdentifier": "com.impactsense.tfg"
     },
     "android": {
       "adaptiveIcon": {

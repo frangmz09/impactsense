@@ -153,6 +153,62 @@ export async function obtenerPanel(token) {
   return resultado.datos;
 }
 
+// ---------- compartir con un profesional (vínculos) ----------
+// El atleta decide con quién comparte su historial: el profesional lo ve desde
+// el portal web (portal-web/). Puede dejar de compartir cuando quiera.
+
+async function pedirAutenticado(ruta, opciones, mensajePorDefecto) {
+  let resultado;
+  try {
+    resultado = await pedir(ruta, opciones);
+  } catch (error) {
+    throw new Error('Sin conexión con el servidor.');
+  }
+  if (resultado.status === 401) {
+    const error = new Error('Tu sesión venció. Volvé a iniciar sesión.');
+    error.requiereLogin = true;
+    throw error;
+  }
+  if (!resultado.ok) {
+    throw new Error(mensajeDeError(resultado, mensajePorDefecto));
+  }
+  return resultado.datos;
+}
+
+export async function listarVinculos(token) {
+  const datos = await pedirAutenticado('/api/vinculos', { token }, 'No se pudo cargar con quién compartís.');
+  return Array.isArray(datos) ? datos : [];
+}
+
+// Acepta el código de invitación del profesional (ej. K7P-4QX) o su email.
+export function compartirCon(token, codigoOEmail) {
+  const valor = codigoOEmail.trim();
+  const cuerpo = valor.includes('@') ? { emailProfesional: valor } : { codigo: valor };
+  return pedirAutenticado(
+    '/api/vinculos',
+    { metodo: 'POST', token, cuerpo },
+    'No se pudo compartir con ese profesional.'
+  );
+}
+
+// Indicaciones vigentes de los profesionales con los que se comparte (nota y límite de PTA),
+// la más reciente primero. Sin conexión devuelve [] y la app sigue igual.
+export async function indicacionesVigentes(token) {
+  const vinculos = await listarVinculos(token);
+  return vinculos
+    .filter((v) => v.indicacion && v.indicacion.actualizadaEn)
+    .map((v) => ({ profesional: v.profesional.nombre, ...v.indicacion }))
+    .sort((a, b) => String(b.actualizadaEn).localeCompare(String(a.actualizadaEn)));
+}
+
+export function dejarDeCompartir(token, vinculoId) {
+  return pedirAutenticado(
+    `/api/vinculos/${vinculoId}`,
+    { metodo: 'DELETE', token },
+    'No se pudo dejar de compartir.'
+  );
+}
+
 // ---------- sesiones ----------
 
 const cola = crearCola({

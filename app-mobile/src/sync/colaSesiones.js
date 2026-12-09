@@ -65,13 +65,18 @@ export function crearCola({ leer, escribir, enviar }) {
 }
 
 // Arma el cuerpo de POST /api/sesiones a partir del reporte de la app
-// (metrics.perSide[lado].muestras). Devuelve null si no hay muestras.
-export function construirPayloadSesion({ perSide, inicioMs, finMs, umbralG, etiqueta }) {
+// (metrics.perSide[lado].muestras y .tiempos). Devuelve null si no hay muestras.
+// tiemposMs (cuándo llegó cada zancada) solo se manda si hay uno por muestra:
+// con eso el servidor calcula la cadencia. planSesion: 0 a 8 si es del plan.
+export function construirPayloadSesion({ perSide, inicioMs, finMs, umbralG, etiqueta, planSesion = null }) {
   const lados = Object.entries(perSide || {})
-    .map(([lado, m]) => ({
-      lado,
-      muestras: ((m && m.muestras) || []).filter((v) => Number.isFinite(v)),
-    }))
+    .map(([lado, m]) => {
+      const muestras = ((m && m.muestras) || []).filter((v) => Number.isFinite(v));
+      const tiempos = m && Array.isArray(m.tiempos) ? m.tiempos : null;
+      return tiempos && tiempos.length === muestras.length && tiempos.every((t) => Number.isInteger(t) && t >= 0)
+        ? { lado, muestras, tiemposMs: tiempos }
+        : { lado, muestras };
+    })
     .filter((l) => (l.lado === 'IZQ' || l.lado === 'DER') && l.muestras.length > 0);
 
   if (lados.length === 0) {
@@ -88,5 +93,6 @@ export function construirPayloadSesion({ perSide, inicioMs, finMs, umbralG, etiq
     umbralG: Math.min(40, Math.max(0.1, Number(umbralG) || 0.1)),
     etiqueta: texto ? texto.slice(0, 200) : null,
     lados,
+    ...(Number.isInteger(planSesion) && planSesion >= 0 && planSesion <= 8 ? { planSesion } : {}),
   };
 }

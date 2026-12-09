@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import * as Api from './api';
+import { CompartirProfesional } from './CompartirProfesional';
 
 // Iniciar sesión / crear cuenta. La cuenta es opcional: sin ella la app mide
 // igual y las sesiones quedan guardadas en el teléfono hasta que se inicie sesión.
@@ -79,82 +81,95 @@ export function CuentaModal({ visible, onClose, cuenta, onCuentaCambiada, colors
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.titulo, { color: colors.textPrimary }]}>Cuenta</Text>
+          <ScrollView
+            contentContainerStyle={styles.contenido}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={[styles.titulo, { color: colors.textPrimary }]}>Cuenta</Text>
 
-          {cuenta ? (
-            <>
-              <Text style={[styles.texto, { color: colors.textSecondary }]}>
-                Sesión iniciada como{'\n'}
-                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{cuenta.usuario.email}</Text>
-              </Text>
-              <Text style={[styles.texto, { color: colors.textSecondary }]}>
-                {pendientes > 0
-                  ? `${pendientes} sesión(es) esperando para subirse.`
-                  : 'Todas tus sesiones están en tu historial.'}
-              </Text>
-              {pendientes > 0 && (
-                <TouchableOpacity
-                  style={[styles.boton, { backgroundColor: colors.accent }]}
-                  onPress={sincronizarAhora}
-                  disabled={cargando}
-                >
-                  <Text style={styles.botonTexto}>Subir ahora</Text>
+            {cuenta ? (
+              <>
+                <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                  Sesión iniciada como{'\n'}
+                  <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>{cuenta.usuario.email}</Text>
+                </Text>
+                <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                  {pendientes > 0
+                    ? `${pendientes} sesión(es) esperando para subirse.`
+                    : 'Todas tus sesiones están en tu historial.'}
+                </Text>
+                {pendientes > 0 && (
+                  <TouchableOpacity
+                    style={[styles.boton, { backgroundColor: colors.accent }]}
+                    onPress={sincronizarAhora}
+                    disabled={cargando}
+                  >
+                    <Text style={styles.botonTexto}>Subir ahora</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity style={[styles.botonSecundario, { borderColor: colors.border }]} onPress={salir}>
+                  <Text style={[styles.botonSecundarioTexto, { color: colors.textPrimary }]}>Cerrar sesión</Text>
                 </TouchableOpacity>
-              )}
-              <TouchableOpacity style={[styles.botonSecundario, { borderColor: colors.border }]} onPress={salir}>
-                <Text style={[styles.botonSecundarioTexto, { color: colors.textPrimary }]}>Cerrar sesión</Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <>
-              <Text style={[styles.texto, { color: colors.textSecondary }]}>
-                Con una cuenta, cada ensayo se guarda en tu historial y ves tu progreso semanal.
-              </Text>
-              {modo === 'registro' && (
+                {cuenta.usuario.rol === 'PROFESIONAL' ? (
+                  <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                    Tu cuenta es de profesional: los datos de tus atletas se ven en el portal web.
+                  </Text>
+                ) : (
+                  <CompartirProfesional cuenta={cuenta} colors={colors} />
+                )}
+              </>
+            ) : (
+              <>
+                <Text style={[styles.texto, { color: colors.textSecondary }]}>
+                  Con una cuenta, cada ensayo se guarda en tu historial y ves tu progreso semanal.
+                </Text>
+                {modo === 'registro' && (
+                  <TextInput
+                    style={inputStyle}
+                    placeholder="Nombre"
+                    placeholderTextColor={colors.textSecondary}
+                    value={nombre}
+                    onChangeText={setNombre}
+                  />
+                )}
                 <TextInput
                   style={inputStyle}
-                  placeholder="Nombre"
+                  placeholder="Email"
                   placeholderTextColor={colors.textSecondary}
-                  value={nombre}
-                  onChangeText={setNombre}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  value={email}
+                  onChangeText={setEmail}
                 />
-              )}
-              <TextInput
-                style={inputStyle}
-                placeholder="Email"
-                placeholderTextColor={colors.textSecondary}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="email-address"
-                value={email}
-                onChangeText={setEmail}
-              />
-              <TextInput
-                style={inputStyle}
-                placeholder={modo === 'registro' ? 'Contraseña (mínimo 8 caracteres)' : 'Contraseña'}
-                placeholderTextColor={colors.textSecondary}
-                secureTextEntry
-                value={password}
-                onChangeText={setPassword}
-              />
-              <TouchableOpacity
-                style={[styles.boton, { backgroundColor: colors.accent }]}
-                onPress={enviar}
-                disabled={cargando}
-              >
-                <Text style={styles.botonTexto}>{modo === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => setModo(modo === 'login' ? 'registro' : 'login')}>
-                <Text style={[styles.link, { color: colors.accent }]}>
-                  {modo === 'login' ? '¿No tenés cuenta? Crear una' : 'Ya tengo cuenta'}
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
+                <TextInput
+                  style={inputStyle}
+                  placeholder={modo === 'registro' ? 'Contraseña (mínimo 8 caracteres)' : 'Contraseña'}
+                  placeholderTextColor={colors.textSecondary}
+                  secureTextEntry
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <TouchableOpacity
+                  style={[styles.boton, { backgroundColor: colors.accent }]}
+                  onPress={enviar}
+                  disabled={cargando}
+                >
+                  <Text style={styles.botonTexto}>{modo === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setModo(modo === 'login' ? 'registro' : 'login')}>
+                  <Text style={[styles.link, { color: colors.accent }]}>
+                    {modo === 'login' ? '¿No tenés cuenta? Crear una' : 'Ya tengo cuenta'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
 
-          {cargando && <ActivityIndicator color={colors.accent} />}
-          {!!error && <Text style={[styles.texto, { color: colors.dangerText }]}>{error}</Text>}
-          {!!mensaje && <Text style={[styles.texto, { color: colors.successText }]}>{mensaje}</Text>}
+            {cargando && <ActivityIndicator color={colors.accent} />}
+            {!!error && <Text style={[styles.texto, { color: colors.dangerText }]}>{error}</Text>}
+            {!!mensaje && <Text style={[styles.texto, { color: colors.successText }]}>{mensaje}</Text>}
+          </ScrollView>
 
           <TouchableOpacity style={[styles.botonSecundario, { backgroundColor: colors.border }]} onPress={onClose}>
             <Text style={[styles.botonSecundarioTexto, { color: colors.textPrimary }]}>Cerrar</Text>
@@ -172,7 +187,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  card: { borderRadius: 20, borderWidth: 1, padding: 24, gap: 12 },
+  card: { borderRadius: 20, borderWidth: 1, padding: 24, gap: 12, maxHeight: '88%' },
+  contenido: { gap: 12 },
   titulo: { fontSize: 18, fontWeight: '800', textAlign: 'center' },
   texto: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
   input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 14 },

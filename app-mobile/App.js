@@ -13,6 +13,9 @@ import {
   Share,
   Platform,
   PermissionsAndroid,
+  StatusBar as RNStatusBar,
+  Vibration,
+  Alert,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Slider from '@react-native-community/slider';
@@ -20,12 +23,33 @@ import { LineChart } from 'react-native-chart-kit';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as Notifications from 'expo-notifications';
-import { BleManager } from 'react-native-ble-plx';
+// react-native-ble-plx se carga más abajo, solo si no se está simulando.
+import {
+  BleManagerSimulado,
+  leerConfigSimulacion,
+  describirSimulacion,
+} from './src/ble/BleManagerSimulado';
 import { Buffer } from 'buffer';
 import * as Api from './src/sync/api';
 import { construirPayloadSesion } from './src/sync/colaSesiones';
 import { CuentaModal } from './src/sync/CuentaModal';
 import { ResumenModal } from './src/sync/ResumenModal';
+import { IndicacionCard } from './src/sync/IndicacionCard';
+import { PlanModal } from './src/plan/PlanModal';
+import * as Plan from './src/plan/planReentrenamiento';
+import { cargarPlan, guardarPlan, borrarPlan } from './src/plan/almacenPlan';
+import { contactosPorMinuto, cadenciaPpm } from './src/analisis/cadencia';
+import * as Nodos from './src/ble/nodos';
+import { cargarLados, guardarLados } from './src/ble/almacenLados';
+import { NodosPanel, AsignacionModal, AvisoConexion } from './src/ble/NodosPanel';
+import {
+  crearReconector,
+  RECONEXION,
+  abrirCorte,
+  cerrarCorte,
+  resumenCortes,
+  textoCortes,
+} from './src/ble/reconexion';
 
 // --- Configuración global de notificaciones ---
 Notifications.setNotificationHandler({
@@ -38,6 +62,10 @@ Notifications.setNotificationHandler({
 });
 
 const screenWidth = Dimensions.get('window').width;
+// SafeAreaView de react-native solo actúa en iOS. En Android 15 la app se dibuja
+// "edge-to-edge" (debajo de la barra de estado), así que se deja ese espacio a mano.
+const androidStatusBarPadding =
+  Platform.OS === 'android' ? { paddingTop: RNStatusBar.currentHeight || 24 } : null;
 const CHART_WIDTH = screenWidth - 80;
 const MAX_POINTS = 10;
 // Intervalo de muestreo BLE (ms). Crucial para el cálculo temporal del VILR (g/ms).
@@ -46,12 +74,18 @@ const ABRUPT_RISE_THRESHOLD = 0.5; // g — umbral mínimo para "subida abrupta"
 const NOTIFICATION_COOLDOWN_MS = 15000; // 15s anti-spam
 
 // --- Configuración BLE ---
-// TARGET_DEVICE_NAME es el PREFIJO del nombre anunciado por los nodos: el
-// firmware agrega "_IZQ" o "_DER" según el nodo (ver firmware-nodo/config.h).
+// Los nodos se anuncian como ImpactSense-XXXX (XXXX = fin de la MAC; mismo
+// firmware en los dos, el lado lo asigna la app: ver src/ble/nodos.js).
+// TARGET_DEVICE_NAME es el PREFIJO de los nodos con el firmware anterior
+// (TFG_Impacto_MTSS_IZQ / _DER), que se siguen aceptando con su lado fijo.
 // Por eso acá se usa startsWith() al escanear, nunca comparación exacta.
 const TARGET_DEVICE_NAME = process.env.EXPO_PUBLIC_TARGET_DEVICE_NAME;
 const SERVICE_UUID = process.env.EXPO_PUBLIC_SERVICE_UUID;
 const CHARACTERISTIC_UUID = process.env.EXPO_PUBLIC_CHARACTERISTIC_UUID;
+// Característica de órdenes (WRITE), hoy solo "CAL" = recalibrar la gravedad.
+const COMMAND_CHARACTERISTIC_UUID =
+  process.env.EXPO_PUBLIC_COMMAND_CHARACTERISTIC_UUID || 'beb5483e-36e1-4688-b7f5-ea07361b26a9';
+const CALIBRACION_TIMEOUT_MS = 5000;
 
 // Ventana de escaneo: suficiente para encontrar 1 o 2 nodos cercanos.
 const SCAN_WINDOW_MS = 4000;
@@ -61,8 +95,31 @@ const SIDE_LABELS = { IZQ: 'Pierna izquierda', DER: 'Pierna derecha' };
 // simetría como "a revisar" en el reporte. Ajustable a futuro con más datos.
 const SYMMETRY_ALERT_THRESHOLD_PCT = 15;
 
+// --- Simulación de nodos (pruebas sin hardware; ver docs/pruebas-con-emulador.md) ---
+// Con EXPO_PUBLIC_SIMULAR_NODOS=1, IZQ, DER o 2 en el .env, la app usa nodos
+// virtuales que corren el mismo algoritmo de detección de picos del firmware.
+// Vacía o 0: Bluetooth real, igual que siempre.
+const SIMULACION = leerConfigSimulacion({
+  nodos: process.env.EXPO_PUBLIC_SIMULAR_NODOS,
+  escenario: process.env.EXPO_PUBLIC_SIM_ESCENARIO,
+  velocidad: process.env.EXPO_PUBLIC_SIM_VELOCIDAD,
+  corte: process.env.EXPO_PUBLIC_SIM_CORTE,
+});
+
 // Instancia global del manager BLE (debe ser única en toda la app)
-const bleManager = new BleManager();
+const bleManager = SIMULACION
+  ? new BleManagerSimulado({
+      config: SIMULACION,
+      prefijoNombre: TARGET_DEVICE_NAME,
+      serviceUUID: SERVICE_UUID,
+      characteristicUUID: CHARACTERISTIC_UUID,
+      commandCharacteristicUUID: COMMAND_CHARACTERISTIC_UUID,
+    })
+  : new (require('react-native-ble-plx').BleManager)();
+
+// En simulación con velocidad x5, 1 s real equivale a 5 s de carrera: los tiempos
+// de cada zancada (cadencia) y el reloj del plan se escalan igual.
+const FACTOR_TIEMPO = SIMULACION ? SIMULACION.velocidad : 1;
 
 // --- Máquina de estados de la aplicación ---
 const APP_STATE = {
@@ -237,6 +294,11 @@ export default function App() {
   // null | 'enviando' | 'ok' | 'sin-cuenta' | 'sin-conexion' | 'rechazada'
   const [estadoSync, setEstadoSync] = useState(null);
   const cuentaRef = useRef(null);
+  // Indicación más reciente del profesional (nota + límite de PTA), desde el portal web.
+  const [indicacion, setIndicacion] = useState(null);
+  // actualizadaEn de la última indicación cuyo límite ya se aplicó al slider: un límite
+  // nuevo se aplica solo una vez, así el atleta puede moverlo después si quiere.
+  const indicacionAplicadaRef = useRef(null);
   const trialStartRef = useRef(null);
 
   // --- Nodos conectados (1 = modo single, 2 = modo bilateral) ---
@@ -250,6 +312,14 @@ export default function App() {
   // decidir el modo antes de que terminen de conectarse los 2 nodos.
   const [pendingConnections, setPendingConnections] = useState(0);
 
+  // --- Identidad de los nodos (intercambiables, ver src/ble/nodos.js) ---
+  const [nodeNames, setNodeNames] = useState({ IZQ: null, DER: null });
+  const [faltaAsignar, setFaltaAsignar] = useState(false);
+  const [asignandoLados, setAsignandoLados] = useState(false);
+  const [calibrando, setCalibrando] = useState(false);
+  // Conexión de cada nodo, por nombre: 'conectado' | 'reconectando' | 'perdido'.
+  const [estadoNodos, setEstadoNodos] = useState({});
+
   // --- Valores en vivo, por lado ---
   const [liveValues, setLiveValues] = useState({ IZQ: 0, DER: 0 });
   const [liveHistories, setLiveHistories] = useState({ IZQ: [], DER: [] });
@@ -258,13 +328,61 @@ export default function App() {
   const risingSlopesRef = useRef({ IZQ: [], DER: [] });
   const prevValueRef = useRef({ IZQ: null, DER: null });
   const lastNotificationTimeRef = useRef({ IZQ: 0, DER: 0 });
+  // Momento de llegada de cada zancada (ms desde el inicio del ensayo), para la cadencia.
+  const tiemposRef = useRef({ IZQ: [], DER: [] });
+
+  // --- Plan de reentrenamiento de la marcha (src/plan) ---
+  const [planEstado, setPlanEstado] = useState(null);
+  const [showPlanModal, setShowPlanModal] = useState(false);
+  const [planActivo, setPlanActivo] = useState(null); // { sesion, objetivoG } mientras dura una sesión del plan
+  const [planSegundos, setPlanSegundos] = useState(0);
+  const planActivoRef = useRef(null);
+  const avisoTiempoCumplidoRef = useRef(false);
+  const msDeEnsayo = () => (Date.now() - (trialStartRef.current || Date.now())) * FACTOR_TIEMPO;
+
+  useEffect(() => {
+    cargarPlan().then(setPlanEstado).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    planActivoRef.current = planActivo;
+  }, [planActivo]);
+
+  // Reloj de la sesión del plan y aviso (vibración larga) cuando se cumple el tiempo.
+  useEffect(() => {
+    if (appState !== APP_STATE.TRIAL || !planActivo) return undefined;
+    const intervalo = setInterval(() => {
+      const segundos = msDeEnsayo() / 1000;
+      setPlanSegundos(segundos);
+      if (!avisoTiempoCumplidoRef.current && segundos >= planActivo.sesion.minutos * 60) {
+        avisoTiempoCumplidoRef.current = true;
+        Vibration.vibrate([0, 400, 200, 400]);
+      }
+    }, 1000);
+    return () => clearInterval(intervalo);
+  }, [appState, planActivo]);
 
   // Refs para evitar stale closures en el listener asíncrono de BLE.
   // nodesRef guarda, por lado, el Device y la Subscription de BLE activos.
   const nodesRef = useRef({
-    IZQ: { device: null, subscription: null },
-    DER: { device: null, subscription: null },
+    IZQ: { device: null, subscription: null, name: null, id: null, desconexionSub: null },
+    DER: { device: null, subscription: null, name: null, id: null, desconexionSub: null },
   });
+  // Lado actual de cada nodo según su nombre BLE. Lo leen los listeners de BLE
+  // en cada lectura, así que asignar o invertir los lados tiene efecto enseguida.
+  const ladoDeNodoRef = useRef({});
+  // Asignación guardada en el teléfono (impactsense_lados.json).
+  const ladosGuardadosRef = useRef({});
+  // true mientras se espera el golpe en el sensor izquierdo.
+  const asignandoRef = useRef(false);
+  // Recalibraciones esperando la respuesta "CAL:<g>", por nombre de nodo.
+  const calPendientesRef = useRef({});
+  // Reconexión automática de cada nodo (src/ble/reconexion.js), por nombre.
+  const reconectoresRef = useRef({});
+  // Cortes de conexión durante el ensayo, para el reporte.
+  const cortesRef = useRef([]);
+  // true mientras el usuario desconecta a mano: en ese caso no se reconecta.
+  const desconexionManualRef = useRef(false);
   const scanTimeoutRef = useRef(null);
   const appStateRef = useRef(appState);
   const thresholdRef = useRef(threshold);
@@ -292,6 +410,12 @@ export default function App() {
     singleLegRef.current = singleLeg;
   }, [singleLeg]);
 
+  useEffect(() => {
+    cargarLados().then((lados) => {
+      ladosGuardadosRef.current = lados;
+    });
+  }, []);
+
   // Cuando termina el escaneo, ya no quedan conexiones en curso y hay al
   // menos un nodo conectado, pasamos de DISCONNECTED a IDLE y definimos el
   // modo (single o bilateral) según cuántos nodos quedaron conectados.
@@ -303,6 +427,7 @@ export default function App() {
 
     if (connectedSides.length >= 2) {
       setMode('bilateral');
+      reconciliarLados();
     } else {
       setMode('single');
       setSingleLeg((prev) => prev || connectedSides[0]);
@@ -344,9 +469,14 @@ export default function App() {
   // Limpieza del BleManager al desmontar la app por completo.
   useEffect(() => {
     return () => {
+      desconexionManualRef.current = true;
+      Object.values(reconectoresRef.current).forEach((r) => r.cancelar());
       SIDES.forEach((side) => {
         if (nodesRef.current[side].subscription) {
           nodesRef.current[side].subscription.remove();
+        }
+        if (nodesRef.current[side].desconexionSub) {
+          nodesRef.current[side].desconexionSub.remove();
         }
       });
       bleManager.destroy();
@@ -369,6 +499,32 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
+
+  // Al quedar en reposo con sesión iniciada: traer la indicación del profesional y, si
+  // trae un límite nuevo, usarlo para las alertas de la próxima medición.
+  useEffect(() => {
+    if (!cuenta) {
+      setIndicacion(null);
+      indicacionAplicadaRef.current = null;
+    }
+    if (!syncHabilitada || !cuenta || appState !== APP_STATE.IDLE) return undefined;
+    let vigente = true;
+    Api.indicacionesVigentes(cuenta.token)
+      .then((lista) => {
+        if (!vigente) return;
+        const ultima = lista[0] || null;
+        setIndicacion(ultima);
+        const conLimite = lista.find((i) => typeof i.limitePtaG === 'number');
+        if (conLimite && indicacionAplicadaRef.current !== conLimite.actualizadaEn) {
+          indicacionAplicadaRef.current = conLimite.actualizadaEn;
+          setThreshold(conLimite.limitePtaG);
+        }
+      })
+      .catch(() => {}); // sin conexión: queda lo último que se vio
+    return () => {
+      vigente = false;
+    };
+  }, [cuenta, appState]);
 
   const subirSesion = async (payload) => {
     if (!syncHabilitada || !payload) return;
@@ -423,6 +579,343 @@ export default function App() {
     }
   };
 
+  // --- Lados de los nodos (intercambiables) ---
+  // Estas funciones las llaman también los listeners de BLE (creados una sola
+  // vez al conectar), así que solo usan refs y setters, nunca estado directo.
+  const nombresConectados = () => SIDES.map((s) => nodesRef.current[s].name).filter(Boolean);
+
+  // Cambia qué nodo es IZQ y cuál DER. Solo con 2 nodos y en reposo.
+  const intercambiarNodos = () => {
+    if (connectedSidesRef.current.length < 2) return;
+    const { IZQ, DER } = nodesRef.current;
+    nodesRef.current = { IZQ: DER, DER: IZQ };
+    const mapa = {};
+    SIDES.forEach((s) => {
+      if (nodesRef.current[s].name) mapa[nodesRef.current[s].name] = s;
+    });
+    ladoDeNodoRef.current = mapa;
+    setNodeNames({ IZQ: nodesRef.current.IZQ.name, DER: nodesRef.current.DER.name });
+    setLiveValues({ IZQ: 0, DER: 0 });
+    setLiveHistories({ IZQ: [], DER: [] });
+    prevValueRef.current = { IZQ: null, DER: null };
+  };
+
+  const guardarLadosActuales = () => {
+    ladosGuardadosRef.current = { ...ladosGuardadosRef.current, ...ladoDeNodoRef.current };
+    guardarLados(ladosGuardadosRef.current);
+  };
+
+  const empezarAsignacion = () => {
+    asignandoRef.current = true;
+    setAsignandoLados(true);
+  };
+
+  const cancelarAsignacion = () => {
+    asignandoRef.current = false;
+    setAsignandoLados(false);
+  };
+
+  // El primer golpe que llega mientras se asigna marca el nodo izquierdo.
+  const completarAsignacion = (nombreTocado) => {
+    asignandoRef.current = false;
+    setAsignandoLados(false);
+    const lados = Nodos.asignarPorToque(nombresConectados(), nombreTocado);
+    if (lados[nodesRef.current.IZQ.name] === 'DER') intercambiarNodos();
+    guardarLadosActuales();
+    setFaltaAsignar(false);
+    Vibration.vibrate(120);
+  };
+
+  const invertirLados = () => {
+    intercambiarNodos();
+    guardarLadosActuales();
+    setFaltaAsignar(false);
+  };
+
+  // Al terminar de conectar 2 nodos: acomoda los lados según el nombre viejo o
+  // lo guardado; si no hay datos, pide el golpe.
+  const reconciliarLados = () => {
+    const nombres = nombresConectados();
+    if (nombres.length < 2) return;
+    const { lados, faltaAsignar: falta } = Nodos.resolverLados(
+      nombres,
+      ladosGuardadosRef.current,
+      TARGET_DEVICE_NAME
+    );
+    if (lados[nodesRef.current.IZQ.name] === 'DER') intercambiarNodos();
+    setFaltaAsignar(falta);
+    if (falta) empezarAsignacion();
+    else guardarLadosActuales();
+  };
+
+  // --- Recalibración de la gravedad (orden "CAL" al firmware) ---
+  const esperarCalibracion = (nombre) => {
+    let cancelar = () => {};
+    const promesa = new Promise((resolve, reject) => {
+      const soltar = () => {
+        clearTimeout(timer);
+        if (calPendientesRef.current[nombre] === resolver) delete calPendientesRef.current[nombre];
+      };
+      const resolver = (gravedad) => {
+        soltar();
+        resolve(gravedad);
+      };
+      const timer = setTimeout(() => {
+        soltar();
+        reject(new Error('timeout'));
+      }, CALIBRACION_TIMEOUT_MS);
+      cancelar = () => {
+        soltar();
+        reject(new Error('cancelada'));
+      };
+      calPendientesRef.current[nombre] = resolver;
+    });
+    promesa.catch(() => {});
+    return { promesa, cancelar };
+  };
+
+  const recibirCalibracion = (nombre, gravedad) => {
+    console.log(`Calibración (${nombre}): gravedad_base = ${gravedad} g`);
+    const pendiente = calPendientesRef.current[nombre];
+    if (pendiente) pendiente(gravedad);
+  };
+
+  const ejecutarRecalibracion = async () => {
+    const lados = [...connectedSidesRef.current];
+    if (lados.length === 0) return;
+    setCalibrando(true);
+    const comando = Buffer.from(Nodos.COMANDO_CALIBRAR, 'ascii').toString('base64');
+    const resultados = await Promise.all(
+      lados.map(async (lado) => {
+        const { device, name } = nodesRef.current[lado];
+        if (!device) return { lado, error: 'sin conexión' };
+        const espera = esperarCalibracion(name);
+        try {
+          await device.writeCharacteristicWithResponseForService(
+            SERVICE_UUID,
+            COMMAND_CHARACTERISTIC_UUID,
+            comando
+          );
+        } catch (error) {
+          console.warn(`No se pudo mandar CAL a ${name}:`, error);
+          espera.cancelar();
+          return { lado, error: 'firmware' };
+        }
+        try {
+          return { lado, gravedad: await espera.promesa };
+        } catch (error) {
+          return { lado, error: 'no respondió a tiempo' };
+        }
+      })
+    );
+    setCalibrando(false);
+
+    const lineas = resultados.map(({ lado, gravedad, error }) => {
+      const quien = lados.length > 1 ? (lado === 'IZQ' ? 'Izquierdo' : 'Derecho') : 'Sensor';
+      if (error === 'firmware') {
+        return `${quien}: no acepta la orden. Tiene el firmware anterior: hay que volver a flashearlo.`;
+      }
+      if (error) return `${quien}: ${error}.`;
+      const g = gravedad.toFixed(3).replace('.', ',');
+      return Nodos.calibracionOk(gravedad)
+        ? `${quien}: ${g} g. OK.`
+        : `${quien}: ${g} g, fuera de lo normal (0,8 a 1,2 g). Puede que se haya movido o que el sensor esté mal conectado. Probá de nuevo.`;
+    });
+    Alert.alert('Recalibración', lineas.join('\n\n'));
+  };
+
+  const recalibrar = () => {
+    Alert.alert(
+      'Recalibrar sensores',
+      'Dejá los sensores quietos unos 2 segundos: puestos y de pie sin moverte, o apoyados sobre una mesa.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Recalibrar', onPress: ejecutarRecalibracion },
+      ]
+    );
+  };
+
+  // --- Pérdida y recuperación de la conexión con los nodos ---
+  // Estas funciones las llaman los listeners de BLE, creados al conectar: solo
+  // usan refs y setters. El nodo se identifica por su nombre, porque su lado
+  // puede cambiar (Asignar lados / Invertir mueven las entradas de nodesRef).
+  const ladoDeNombre = (nombre) => SIDES.find((s) => nodesRef.current[s].name === nombre);
+
+  const etiquetaDe = (nombre) => {
+    const lado = ladoDeNombre(nombre);
+    if (connectedSidesRef.current.length < 2 || !lado) return 'El sensor';
+    return lado === 'IZQ' ? 'El sensor izquierdo' : 'El sensor derecho';
+  };
+
+  const marcarEstado = (nombre, estado) => {
+    setEstadoNodos((prev) => ({ ...prev, [nombre]: estado }));
+  };
+
+  // Aviso que se nota con el teléfono en el bolsillo: vibración + notificación.
+  const avisarConexion = async (titulo, cuerpo, patron) => {
+    Vibration.vibrate(patron);
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: { title: titulo, body: cuerpo, sound: Platform.OS === 'ios' ? 'alerta_ios.caf' : 'alerta.wav' },
+        trigger: null,
+      });
+    } catch (error) {
+      console.warn('No se pudo mostrar el aviso de conexión:', error);
+    }
+  };
+
+  // Suscripción a las notificaciones del nodo (PTA de cada zancada y "CAL:<g>").
+  const suscribirNodo = (side, device, nombre) =>
+    device.monitorCharacteristicForService(SERVICE_UUID, CHARACTERISTIC_UUID, (error, characteristic) => {
+      if (error) {
+        // Al cortarse la conexión llega un error acá; lo maneja onDeviceDisconnected.
+        console.log(`Lectura interrumpida (${nombre}):`, error.message || error);
+        return;
+      }
+
+      const texto = Buffer.from(characteristic.value, 'base64').toString('ascii');
+      const mensaje = Nodos.parsearMensajeNodo(texto);
+      if (mensaje.tipo === 'calibracion') {
+        recibirCalibracion(nombre, mensaje.gravedad);
+        return;
+      }
+      if (mensaje.tipo !== 'impacto') {
+        console.warn(`Lectura BLE no numérica descartada (${nombre}): ${texto}`);
+        return;
+      }
+      // Mientras se asignan los lados, el primer golpe identifica al izquierdo.
+      if (asignandoRef.current) {
+        completarAsignacion(nombre);
+        return;
+      }
+      // El lado se busca en cada lectura: cambia al asignar o invertir.
+      const lado = ladoDeNodoRef.current[nombre] || side;
+      console.log(`Impacto recibido (${lado}):`, mensaje.valor);
+      procesarImpactoReal(lado, mensaje.valor);
+    });
+
+  const vigilarDesconexion = (device, nombre) => {
+    const lado = ladoDeNombre(nombre);
+    if (!lado) return;
+    if (nodesRef.current[lado].desconexionSub) nodesRef.current[lado].desconexionSub.remove();
+    nodesRef.current[lado].desconexionSub = bleManager.onDeviceDisconnected(device.id, () =>
+      manejarDesconexion(nombre)
+    );
+  };
+
+  const manejarDesconexion = (nombre) => {
+    if (desconexionManualRef.current) return;
+    const lado = ladoDeNombre(nombre);
+    if (!lado) return;
+    const nodo = nodesRef.current[lado];
+    if (!nodo.device) return; // ya se estaba reconectando
+    if (nodo.subscription) nodo.subscription.remove();
+    if (nodo.desconexionSub) nodo.desconexionSub.remove();
+    nodo.subscription = null;
+    nodo.desconexionSub = null;
+    nodo.device = null;
+    console.log(`Se cortó la conexión con ${nombre} (${lado}). Reintentando...`);
+
+    marcarEstado(nombre, 'reconectando');
+    if (appStateRef.current === APP_STATE.TRIAL) {
+      cortesRef.current = abrirCorte(cortesRef.current, lado, msDeEnsayo());
+    }
+    avisarConexion(
+      `${etiquetaDe(nombre)} se desconectó`,
+      'Revisá que esté encendido y cerca del teléfono. Se reconecta solo.',
+      [0, 500, 200, 500]
+    );
+    iniciarReconexion(nombre);
+  };
+
+  const iniciarReconexion = (nombre) => {
+    const lado = ladoDeNombre(nombre);
+    const id = lado ? nodesRef.current[lado].id : null;
+    if (!id) return;
+    let reconector = reconectoresRef.current[nombre];
+    if (!reconector) {
+      reconector = crearReconector({
+        intentar: async () => {
+          const device = await bleManager.connectToDevice(id, { timeout: RECONEXION.TIMEOUT_INTENTO_MS });
+          try {
+            await device.discoverAllServicesAndCharacteristics();
+          } catch (error) {
+            bleManager.cancelDeviceConnection(id).catch(() => {});
+            throw error;
+          }
+          return device;
+        },
+        onIntento: (n) => {
+          if (n > 1) console.log(`Reconectando ${nombre}: intento ${n}`);
+        },
+        onExito: (device) => reconectado(nombre, device),
+        onDescartado: (device) => bleManager.cancelDeviceConnection(device.id).catch(() => {}),
+        onAgotado: () => {
+          marcarEstado(nombre, 'perdido');
+          avisarConexion(
+            `${etiquetaDe(nombre)} no responde`,
+            'Dejé de intentar. Encendelo y tocá «Reintentar» en la app.',
+            [0, 800]
+          );
+        },
+      });
+      reconectoresRef.current[nombre] = reconector;
+    }
+    reconector.iniciar();
+  };
+
+  const reconectado = (nombre, device) => {
+    const lado = ladoDeNombre(nombre);
+    if (desconexionManualRef.current || !lado) {
+      bleManager.cancelDeviceConnection(device.id).catch(() => {});
+      return;
+    }
+    const nodo = nodesRef.current[lado];
+    nodo.device = device;
+    nodo.subscription = suscribirNodo(lado, device, nombre);
+    vigilarDesconexion(device, nombre);
+    // La zancada anterior al corte no sirve para la pendiente (VILR) de la siguiente.
+    prevValueRef.current[lado] = null;
+    marcarEstado(nombre, 'conectado');
+    const enEnsayo = appStateRef.current === APP_STATE.TRIAL;
+    if (enEnsayo) cortesRef.current = cerrarCorte(cortesRef.current, lado, msDeEnsayo());
+    console.log(`${nombre} (${lado}) reconectado.`);
+    avisarConexion(
+      `${etiquetaDe(nombre)} volvió`,
+      enEnsayo
+        ? 'La medición sigue. El reporte va a indicar cuánto tiempo estuvo sin datos.'
+        : 'Si lo habías apagado, recalibralo antes de medir.',
+      150
+    );
+  };
+
+  const reintentarNodo = (nombre) => {
+    marcarEstado(nombre, 'reconectando');
+    iniciarReconexion(nombre);
+  };
+
+  const cancelarReconexiones = () => {
+    Object.values(reconectoresRef.current).forEach((r) => r.cancelar());
+    reconectoresRef.current = {};
+  };
+
+  // Si se apaga el Bluetooth del teléfono, los nodos se cortan: se avisa la causa.
+  useEffect(() => {
+    if (appState === APP_STATE.DISCONNECTED || typeof bleManager.onStateChange !== 'function') {
+      return undefined;
+    }
+    const suscripcion = bleManager.onStateChange((estado) => {
+      if (estado === 'PoweredOff') {
+        avisarConexion(
+          'Bluetooth apagado',
+          'Encendé el Bluetooth del teléfono para que los sensores se reconecten.',
+          [0, 500, 200, 500]
+        );
+      }
+    }, false);
+    return () => suscripcion.remove();
+  }, [appState === APP_STATE.DISCONNECTED]);
+
   // --- Lógica de procesamiento de cada lectura real recibida por BLE ---
   // Procesa la lectura BLE de un nodo (identificado por "side"): actualiza
   // gráficos, calcula VILR y evalúa umbrales para ESE lado en particular.
@@ -439,6 +932,19 @@ export default function App() {
 
     if (appStateRef.current === APP_STATE.TRIAL) {
       fullDataRef.current[side].push(nuevoValor);
+      tiemposRef.current[side].push(Math.round(msDeEnsayo()));
+
+      // Biofeedback del plan: vibración corta en cada zancada que pasa el objetivo,
+      // solo en los tramos con feedback (las sesiones 5 a 8 lo van retirando).
+      const plan = planActivoRef.current;
+      if (
+        plan &&
+        plan.objetivoG &&
+        nuevoValor > plan.objetivoG &&
+        Plan.feedbackActivo(plan.sesion, msDeEnsayo() / 1000)
+      ) {
+        Vibration.vibrate(60);
+      }
 
       const prevValue = prevValueRef.current[side];
       if (prevValue !== null) {
@@ -456,30 +962,21 @@ export default function App() {
   };
 
   // --- Conexión a un dispositivo ya encontrado durante el escaneo ---
-  const connectToScannedDevice = async (scannedDevice, side) => {
+  const connectToScannedDevice = async (scannedDevice, side, nombreNodo) => {
     setPendingConnections((n) => n + 1);
     try {
       const device = await scannedDevice.connect();
       await device.discoverAllServicesAndCharacteristics();
+      const nombre = nombreNodo || scannedDevice.name;
       nodesRef.current[side].device = device;
+      nodesRef.current[side].name = nombre;
+      nodesRef.current[side].id = device.id;
+      ladoDeNodoRef.current[nombre] = side;
+      setNodeNames((prev) => ({ ...prev, [side]: nombre }));
 
-      const subscription = device.monitorCharacteristicForService(
-        SERVICE_UUID,
-        CHARACTERISTIC_UUID,
-        (error, characteristic) => {
-          if (error) {
-            console.log(`Error en la lectura (${side}):`, error);
-            return;
-          }
-
-          const impactoDecodificado = Buffer.from(characteristic.value, 'base64').toString('ascii');
-          const nuevoValor = parseFloat(impactoDecodificado);
-
-          console.log(`Impacto recibido (${side}):`, nuevoValor);
-          procesarImpactoReal(side, nuevoValor);
-        }
-      );
-      nodesRef.current[side].subscription = subscription;
+      nodesRef.current[side].subscription = suscribirNodo(side, device, nombre);
+      vigilarDesconexion(device, nombre);
+      marcarEstado(nombre, 'conectado');
 
       setConnectedSides((prev) => (prev.includes(side) ? prev : [...prev, side]));
     } catch (error) {
@@ -490,11 +987,42 @@ export default function App() {
     }
   };
 
+  // Espera a que el Bluetooth termine de inicializarse (Android responde enseguida;
+  // iOS puede tardar). Devuelve el estado final o el último visto a los 5 s.
+  const esperarBluetoothListo = async () => {
+    const inicial = await bleManager.state();
+    const definitivos = ['PoweredOn', 'PoweredOff', 'Unauthorized', 'Unsupported'];
+    if (definitivos.includes(inicial) || typeof bleManager.onStateChange !== 'function') {
+      return inicial;
+    }
+    return new Promise((resolve) => {
+      let ultimo = inicial;
+      let listo = false;
+      let suscripcion = null;
+      const terminar = (estado) => {
+        if (listo) return;
+        listo = true;
+        clearTimeout(timer);
+        if (suscripcion) suscripcion.remove();
+        resolve(estado);
+      };
+      const timer = setTimeout(() => terminar(ultimo), 5000);
+      suscripcion = bleManager.onStateChange((estado) => {
+        ultimo = estado;
+        if (definitivos.includes(estado)) terminar(estado);
+      }, true);
+      // Si el estado llegó en el mismo llamado, la suscripción se quita acá.
+      if (listo) suscripcion.remove();
+    });
+  };
+
   // --- Escaneo de 1 o 2 nodos ImpactSense y conexión automática ---
   const scanAndConnect = async () => {
+    desconexionManualRef.current = false;
     try {
-      // 1. Validar Permisos de Android (Soporta Android viejo y Android 12+)
-      if (Platform.OS === 'android') {
+      // 1. Validar Permisos de Android (Soporta Android viejo y Android 12+).
+      // En simulación no se usa la antena, así que no hacen falta.
+      if (Platform.OS === 'android' && !SIMULACION) {
         if (Platform.Version >= 31) {
           const result = await PermissionsAndroid.requestMultiple([
             PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
@@ -520,17 +1048,31 @@ export default function App() {
         }
       }
 
-      // 2. Verificar que la antena Bluetooth esté encendida
-      const btState = await bleManager.state();
+      // 2. Verificar que la antena Bluetooth esté encendida. En iPhone el
+      // estado arranca en "Unknown" y tarda un momento en pasar a "PoweredOn"
+      // (la primera vez, recién cuando el usuario acepta el permiso), así que
+      // se espera hasta 5 s antes de escanear.
+      const btState = await esperarBluetoothListo();
       if (btState === 'PoweredOff') {
         alert('Por favor, encendé el Bluetooth de tu celular.');
         return;
       }
+      if (btState === 'Unauthorized') {
+        alert(
+          'ImpactSense no tiene permiso para usar el Bluetooth. Activalo en Ajustes del teléfono > ImpactSense.'
+        );
+        return;
+      }
+      if (btState === 'Unsupported') {
+        alert('Este teléfono no tiene Bluetooth de bajo consumo (BLE).');
+        return;
+      }
 
       setIsScanning(true);
-      console.log(`Buscando nodos ${TARGET_DEVICE_NAME}_IZQ / _DER (hasta ${SCAN_WINDOW_MS / 1000}s)...`);
+      console.log(`Buscando nodos ImpactSense-XXXX o ${TARGET_DEVICE_NAME}_IZQ / _DER (hasta ${SCAN_WINDOW_MS / 1000}s)...`);
 
       const foundSides = new Set();
+      const foundIds = new Set();
 
       // 3. Iniciar el escaneo
       bleManager.startDeviceScan(null, null, (error, scannedDevice) => {
@@ -542,23 +1084,30 @@ export default function App() {
           return;
         }
 
-        // 4. Filtrar por el prefijo de nombre de los nodos ImpactSense
-        if (!scannedDevice || !scannedDevice.name || !scannedDevice.name.startsWith(TARGET_DEVICE_NAME)) {
+        // 4. Filtrar por nombre: ImpactSense-XXXX (firmware actual) o el
+        // prefijo viejo TFG_Impacto_MTSS_IZQ / _DER.
+        const nombreNodo = Nodos.nombreDelNodo(scannedDevice, TARGET_DEVICE_NAME);
+        if (!nombreNodo) {
+          return;
+        }
+        if (foundIds.has(scannedDevice.id) || foundSides.size >= 2) {
           return;
         }
 
-        // El sufijo (_IZQ / _DER) identifica el lado; un nodo con firmware
-        // viejo (sin sufijo) se trata como IZQ por compatibilidad.
-        const suffix = scannedDevice.name.slice(TARGET_DEVICE_NAME.length).replace(/^_/, '');
-        const side = suffix === 'DER' ? 'DER' : 'IZQ';
-
-        if (foundSides.has(side)) {
-          return;
-        }
+        // Lado provisorio: el del nombre viejo o el guardado, si está libre; si
+        // no, el que quede. Con 2 nodos se reacomoda al final (reconciliarLados).
+        const preferido = Nodos.ladoPreferido(
+          nombreNodo,
+          ladosGuardadosRef.current,
+          TARGET_DEVICE_NAME
+        );
+        const side =
+          preferido && !foundSides.has(preferido) ? preferido : SIDES.find((s) => !foundSides.has(s));
+        foundIds.add(scannedDevice.id);
         foundSides.add(side);
 
         console.log(`¡Nodo ${side} encontrado! Conectando...`);
-        connectToScannedDevice(scannedDevice, side);
+        connectToScannedDevice(scannedDevice, side, nombreNodo);
 
         if (foundSides.size >= 2) {
           bleManager.stopDeviceScan();
@@ -584,8 +1133,38 @@ export default function App() {
     }
   };
 
+  // Lados conectados cuyo nodo está cortado en este momento.
+  const ladosSinConexion = () =>
+    connectedSidesRef.current.filter((lado) => !nodesRef.current[lado].device);
+
   const startTrial = () => {
+    const faltan = ladosSinConexion();
+    if (faltan.length === 0) {
+      iniciarEnsayo([]);
+      return;
+    }
+    const quien =
+      faltan.length === 2
+        ? 'Ningún sensor está conectado'
+        : connectedSidesRef.current.length < 2
+        ? 'El sensor no está conectado'
+        : `El sensor ${faltan[0] === 'IZQ' ? 'izquierdo' : 'derecho'} no está conectado`;
+    Alert.alert(
+      'Sensor sin conexión',
+      `${quien}. Si empezás igual, ese lado no registra zancadas hasta que se reconecte, y el reporte lo indica.`,
+      [
+        { text: 'Esperar', style: 'cancel' },
+        { text: 'Empezar igual', onPress: () => iniciarEnsayo(faltan) },
+      ]
+    );
+  };
+
+  const iniciarEnsayo = (sinConexion) => {
+    cortesRef.current = sinConexion.map((lado) => ({ lado, desdeMs: 0, hastaMs: null }));
     fullDataRef.current = { IZQ: [], DER: [] };
+    tiemposRef.current = { IZQ: [], DER: [] };
+    avisoTiempoCumplidoRef.current = false;
+    setPlanSegundos(0);
     risingSlopesRef.current = { IZQ: [], DER: [] };
     prevValueRef.current = { IZQ: null, DER: null };
     lastNotificationTimeRef.current = { IZQ: 0, DER: 0 };
@@ -630,12 +1209,15 @@ export default function App() {
         vilr: vilrGms,
         samples: baseMetrics.samples,
         exceededThreshold: baseMetrics.ptaMax > threshold,
-        muestras: data.slice(), // copia: la usan el CSV y (a futuro) la sync al backend
+        muestras: data.slice(), // copia: la usan el CSV y la sync al backend
+        tiempos: (tiemposRef.current[dataKey] || []).slice(),
+        contactosMin: contactosPorMinuto(tiemposRef.current[dataKey]),
       };
     });
 
     if (Object.keys(perSide).length === 0) {
       setAppState(APP_STATE.IDLE);
+      setPlanActivo(null);
       return;
     }
 
@@ -647,12 +1229,45 @@ export default function App() {
       symmetryIndexPct = avgPta > 0 ? ((perSide.DER.ptaAvg - perSide.IZQ.ptaAvg) / avgPta) * 100 : 0;
     }
 
+    const cadencia = cadenciaPpm(
+      perSide.IZQ ? perSide.IZQ.contactosMin : null,
+      perSide.DER ? perSide.DER.contactosMin : null
+    );
+    // PTA promedio de la sesión (ponderado por zancadas): es el que sigue el plan.
+    const lados = Object.values(perSide);
+    const totalZancadas = lados.reduce((a, m) => a + m.samples, 0);
+    const ptaSesion = lados.reduce((a, m) => a + m.ptaAvg * m.samples, 0) / totalZancadas;
+    const plan = planActivoRef.current;
+
+    // Cortes de conexión, con la misma etiqueta de pierna que perSide.
+    const cortesPorNodo = resumenCortes(cortesRef.current, msDeEnsayo());
+    const cortes = {};
+    sidePairs.forEach(([dataKey, legLabel]) => {
+      if (cortesPorNodo[dataKey]) cortes[legLabel] = cortesPorNodo[dataKey];
+    });
+
     setMetrics({
       mode: modeRef.current,
       perSide,
+      cortes,
       thresholdUsed: threshold.toFixed(1),
       symmetryIndexPct,
+      cadenciaPpm: cadencia,
+      plan: plan
+        ? {
+            numero: plan.sesion.numero,
+            ptaSesion,
+            objetivoG: plan.sesion.numero === 0 ? ptaSesion * Plan.FRACCION_OBJETIVO : plan.objetivoG,
+          }
+        : null,
     });
+
+    if (plan) {
+      const nuevo = Plan.registrarSesion(planEstado, plan.sesion.numero, ptaSesion, Date.now());
+      setPlanEstado(nuevo);
+      guardarPlan(nuevo).catch((e) => console.warn('No se pudo guardar el plan:', e));
+      setPlanActivo(null);
+    }
 
     setAppState(APP_STATE.IDLE);
     setShowReportModal(true);
@@ -664,8 +1279,36 @@ export default function App() {
         inicioMs: trialStartRef.current || Date.now(),
         finMs: Date.now(),
         umbralG: threshold,
-        etiqueta: athleteName,
+        // Las sesiones simuladas quedan marcadas para no mezclarlas con datos reales.
+        etiqueta: SIMULACION ? `[SIMULADO] ${athleteName}`.trim() : athleteName,
+        planSesion: plan ? plan.sesion.numero : null,
       })
+    );
+  };
+
+  const empezarSesionPlan = (sesion) => {
+    const activo = { sesion, objetivoG: sesion.numero === 0 || !planEstado ? null : planEstado.objetivoG };
+    planActivoRef.current = activo;
+    setPlanActivo(activo);
+    setShowPlanModal(false);
+    startTrial();
+  };
+
+  const reiniciarPlan = () => {
+    Alert.alert(
+      'Reiniciar el plan',
+      'Se borra el avance guardado en el teléfono (las sesiones ya subidas quedan en tu historial). Después toca una evaluación nueva.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Reiniciar',
+          style: 'destructive',
+          onPress: () => {
+            borrarPlan().catch(() => {});
+            setPlanEstado(null);
+          },
+        },
+      ]
     );
   };
 
@@ -704,7 +1347,9 @@ export default function App() {
         metrics && metrics.symmetryIndexPct !== null && metrics.symmetryIndexPct !== undefined
           ? `Indice de simetria (DER vs IZQ): ${metrics.symmetryIndexPct.toFixed(1)}%\n`
           : '';
-      const csvContent = athleteLine + symmetryLine + header + rows;
+      const cortesCsv = metrics.cortes ? textoCortes(metrics.cortes, SIDE_LABELS) : [];
+      const cortesLine = cortesCsv.length ? `Cortes de conexion: ${cortesCsv.join('; ')}\n` : '';
+      const csvContent = athleteLine + symmetryLine + cortesLine + header + rows;
 
       const sanitizedName = athleteName
         .trim()
@@ -760,12 +1405,16 @@ export default function App() {
         ? `\n\n⚖️ Índice de simetría (DER vs IZQ): ${metrics.symmetryIndexPct > 0 ? '+' : ''}${metrics.symmetryIndexPct.toFixed(1)}%`
         : '';
 
+    const cortesTexto = metrics.cortes ? textoCortes(metrics.cortes, SIDE_LABELS) : [];
+    const cortesLine = cortesTexto.length ? `\n\n📶 Cortes de conexión:\n• ${cortesTexto.join('\n• ')}` : '';
+
     const summaryMessage =
       `📊 REPORTE DE MEDICIÓN\n` +
       athleteLine +
       `-----------------------------------\n` +
       sideBlocks +
       symmetryLine +
+      cortesLine +
       `\n-----------------------------------\n` +
       `Generado automáticamente por Plataforma PTA - TFG.`;
 
@@ -777,6 +1426,8 @@ export default function App() {
   };
 
   const disconnectDevice = () => {
+    desconexionManualRef.current = true;
+    cancelarReconexiones();
     bleManager.stopDeviceScan();
     if (scanTimeoutRef.current) {
       clearTimeout(scanTimeoutRef.current);
@@ -790,15 +1441,28 @@ export default function App() {
         node.subscription.remove();
         node.subscription = null;
       }
+      if (node.desconexionSub) {
+        node.desconexionSub.remove();
+        node.desconexionSub = null;
+      }
       if (node.device) {
         bleManager.cancelDeviceConnection(node.device.id).catch((error) => {
           console.warn(`Error al desconectar el dispositivo BLE (${side}):`, error);
         });
         node.device = null;
       }
+      node.name = null;
+      node.id = null;
     });
 
     setConnectedSides([]);
+    setEstadoNodos({});
+    cortesRef.current = [];
+    ladoDeNodoRef.current = {};
+    setNodeNames({ IZQ: null, DER: null });
+    setFaltaAsignar(false);
+    cancelarAsignacion();
+    setPlanActivo(null);
     setMode(null);
     setSingleLeg(null);
     setAppState(APP_STATE.DISCONNECTED);
@@ -836,7 +1500,9 @@ export default function App() {
     : liveValues[activeLegForSingle] > threshold;
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      style={[styles.safeArea, androidStatusBarPadding, { backgroundColor: colors.background }]}
+    >
       <StatusBar style={activeTheme === 'dark' ? 'light' : 'dark'} />
 
       {appState === APP_STATE.DISCONNECTED ? (
@@ -847,6 +1513,11 @@ export default function App() {
           <Text style={[styles.disconnectedSubtitle, { color: colors.textSecondary }]}>
             Plataforma de medición de PTA (g)
           </Text>
+          {SIMULACION && (
+            <Text style={[styles.simBadge, { color: colors.danger, borderColor: colors.danger }]}>
+              {describirSimulacion(SIMULACION)}
+            </Text>
+          )}
 
           <View style={styles.preConnectActions}>
             <ThemeSelector
@@ -922,6 +1593,7 @@ export default function App() {
               <Text style={[styles.statusText, { color: colors.textSecondary }]}>
                 {appState === APP_STATE.TRIAL ? 'EN ENSAYO' : 'EN REPOSO'}
                 {isBilateral ? ' · BILATERAL' : ''}
+                {SIMULACION ? ' · SIMULADO' : ''}
               </Text>
             </View>
 
@@ -949,6 +1621,14 @@ export default function App() {
               {appState === APP_STATE.IDLE && (
                 <TouchableOpacity
                   style={[styles.helpButton, { borderColor: colors.border }]}
+                  onPress={() => setShowPlanModal(true)}
+                >
+                  <Text style={[styles.helpButtonText, { color: colors.accent }]}>Plan</Text>
+                </TouchableOpacity>
+              )}
+              {appState === APP_STATE.IDLE && (
+                <TouchableOpacity
+                  style={[styles.helpButton, { borderColor: colors.border }]}
                   onPress={() => setShowEduModal(true)}
                 >
                   <Text style={[styles.helpButtonText, { color: colors.accent }]}>
@@ -964,6 +1644,39 @@ export default function App() {
             </View>
           </View>
 
+          <AvisoConexion
+            colors={colors}
+            bilateral={isBilateral}
+            nombres={nodeNames}
+            estados={estadoNodos}
+            onReintentar={reintentarNodo}
+          />
+
+          {appState === APP_STATE.TRIAL && planActivo && (
+            <View style={[styles.planBanner, { backgroundColor: colors.accentSoftBg, borderColor: colors.accent }]}>
+              <Text style={[styles.planBannerTitulo, { color: colors.accent }]}>
+                {planActivo.sesion.numero === 0
+                  ? 'Plan · Evaluación inicial'
+                  : `Plan · Sesión ${planActivo.sesion.numero} de 8`}
+              </Text>
+              <Text style={[styles.planBannerReloj, { color: colors.textPrimary }]}>
+                {Plan.formatoReloj(planSegundos)} / {Plan.formatoReloj(planActivo.sesion.minutos * 60)}
+              </Text>
+              <Text style={[styles.planBannerTexto, { color: colors.textSecondary }]}>
+                {planActivo.sesion.numero === 0
+                  ? 'Sin feedback: corré cómodo, como siempre.'
+                  : Plan.feedbackActivo(planActivo.sesion, planSegundos)
+                  ? `Feedback activo: vibra si pasás ${planActivo.objetivoG.toFixed(1)} g. Corré más suave.`
+                  : 'Tramo sin feedback: mantené la técnica.'}
+              </Text>
+              {planSegundos >= planActivo.sesion.minutos * 60 && (
+                <Text style={[styles.planBannerTexto, { color: colors.successText, fontWeight: '700' }]}>
+                  Tiempo cumplido: ya podés finalizar.
+                </Text>
+              )}
+            </View>
+          )}
+
           {appState === APP_STATE.IDLE && (
             <ThemeSelector
               themePreference={themePreference}
@@ -972,8 +1685,32 @@ export default function App() {
             />
           )}
 
+          {appState === APP_STATE.IDLE && cuenta && (
+            <IndicacionCard
+              indicacion={indicacion}
+              colors={colors}
+              limiteActual={threshold}
+              onAplicarLimite={setThreshold}
+            />
+          )}
+
           {appState === APP_STATE.IDLE && mode === 'single' && (
             <LegToggle singleLeg={singleLeg} onChange={setSingleLeg} colors={colors} />
+          )}
+
+          {appState === APP_STATE.IDLE && (
+            <NodosPanel
+              colors={colors}
+              bilateral={isBilateral}
+              nombres={nodeNames}
+              faltaAsignar={faltaAsignar}
+              calibrando={calibrando}
+              estados={estadoNodos}
+              onReintentar={reintentarNodo}
+              onAsignar={empezarAsignacion}
+              onInvertir={invertirLados}
+              onRecalibrar={recalibrar}
+            />
           )}
 
           {appState === APP_STATE.IDLE && (
@@ -1294,6 +2031,26 @@ export default function App() {
                   </View>
                 ))}
 
+              {metrics && (metrics.cadenciaPpm != null || metrics.plan) && (
+                <View style={[styles.modalHighlightBox, { backgroundColor: colors.accentSoftBg }]}>
+                  {metrics.cadenciaPpm != null && (
+                    <>
+                      <Text style={[styles.modalMetricValue, { color: colors.accent }]}>
+                        {Math.round(metrics.cadenciaPpm)} pasos/min
+                      </Text>
+                      <Text style={[styles.modalMetricLabel, { color: colors.textSecondary }]}>Cadencia</Text>
+                    </>
+                  )}
+                  {metrics.plan && (
+                    <Text style={[styles.modalFootnote, { color: colors.textSecondary }]}>
+                      {metrics.plan.numero === 0
+                        ? `Evaluación inicial: PTA ${metrics.plan.ptaSesion.toFixed(2)} g. Tu objetivo en el plan es ${metrics.plan.objetivoG.toFixed(1)} g.`
+                        : `Sesión ${metrics.plan.numero} de 8 del plan · PTA ${metrics.plan.ptaSesion.toFixed(2)} g (objetivo ${metrics.plan.objetivoG.toFixed(1)} g)`}
+                    </Text>
+                  )}
+                </View>
+              )}
+
               {metrics && metrics.symmetryIndexPct !== null && metrics.symmetryIndexPct !== undefined && (
                 <View
                   style={[
@@ -1331,6 +2088,24 @@ export default function App() {
                       : metrics.symmetryIndexPct < 0
                       ? 'Pierna izquierda con más impacto'
                       : 'Balance parejo'}
+                  </Text>
+                </View>
+              )}
+
+              {metrics && metrics.cortes && Object.keys(metrics.cortes).length > 0 && (
+                <View
+                  style={[styles.modalHighlightBox, { backgroundColor: colors.dangerSoftBg, marginTop: 4 }]}
+                >
+                  <Text style={[styles.modalHighlightLabel, { color: colors.textSecondary }]}>
+                    CORTES DE CONEXIÓN
+                  </Text>
+                  {textoCortes(metrics.cortes, SIDE_LABELS).map((linea) => (
+                    <Text key={linea} style={[styles.modalAlertText, { color: colors.dangerText }]}>
+                      {linea}
+                    </Text>
+                  ))}
+                  <Text style={[styles.modalAlertText, { color: colors.textSecondary }]}>
+                    Las métricas se calcularon solo con las zancadas registradas.
                   </Text>
                 </View>
               )}
@@ -1456,6 +2231,17 @@ export default function App() {
         </View>
       </Modal>
 
+      <AsignacionModal visible={asignandoLados} colors={colors} onCancelar={cancelarAsignacion} />
+
+      <PlanModal
+        visible={showPlanModal}
+        onClose={() => setShowPlanModal(false)}
+        estado={planEstado}
+        onEmpezar={empezarSesionPlan}
+        onReiniciar={reiniciarPlan}
+        colors={colors}
+      />
+
       {syncHabilitada && (
         <CuentaModal
           visible={showCuentaModal}
@@ -1507,21 +2293,45 @@ const styles = StyleSheet.create({
   connectButton: { paddingVertical: 14, paddingHorizontal: 36, borderRadius: 12 },
   accountRow: { flexDirection: 'row', gap: 8 },
   syncStatus: { fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: -4 },
+  planBanner: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 4, alignItems: 'center' },
+  planBannerTitulo: { fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
+  planBannerReloj: { fontSize: 30, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  planBannerTexto: { fontSize: 13, textAlign: 'center' },
+  simBadge: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+    marginBottom: 8,
+  },
   scanHint: {
     fontSize: 11,
     textAlign: 'center',
     maxWidth: 260,
     marginTop: 4,
   },
+  // En pantallas angostas (o con estado largo: "EN REPOSO · BILATERAL · SIMULADO")
+  // los botones bajan a una segunda línea en vez de cortarse.
   header: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    rowGap: 10,
+    columnGap: 12,
   },
-  statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  statusText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5, flexShrink: 1 },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginLeft: 'auto',
+  },
   helpButton: {
     paddingVertical: 4,
     paddingHorizontal: 10,

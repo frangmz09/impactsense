@@ -1,8 +1,35 @@
 {
+  "cli": {
+    "version": ">= 12.0.0",
+    "appVersionSource": "local"
+  },
   "build": {
     "preview": {
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_TARGET_DEVICE_NAME": "TFG_Impacto_MTSS",
+        "EXPO_PUBLIC_SERVICE_UUID": "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+        "EXPO_PUBLIC_CHARACTERISTIC_UUID": "beb5483e-36e1-4688-b7f5-ea07361b26a8",
+        "EXPO_PUBLIC_COMMAND_CHARACTERISTIC_UUID": "beb5483e-36e1-4688-b7f5-ea07361b26a9",
+        "EXPO_PUBLIC_SIMULAR_NODOS": "0"
+      },
       "android": {
         "buildType": "apk"
+      },
+      "ios": {
+        "simulator": false
+      }
+    },
+    "demo-simulada": {
+      "extends": "preview",
+      "env": {
+        "EXPO_PUBLIC_TARGET_DEVICE_NAME": "TFG_Impacto_MTSS",
+        "EXPO_PUBLIC_SERVICE_UUID": "4fafc201-1fb5-459e-8fcc-c5c9c331914b",
+        "EXPO_PUBLIC_CHARACTERISTIC_UUID": "beb5483e-36e1-4688-b7f5-ea07361b26a8",
+        "EXPO_PUBLIC_COMMAND_CHARACTERISTIC_UUID": "beb5483e-36e1-4688-b7f5-ea07361b26a9",
+        "EXPO_PUBLIC_SIMULAR_NODOS": "2",
+        "EXPO_PUBLIC_SIM_ESCENARIO": "normal",
+        "EXPO_PUBLIC_SIM_VELOCIDAD": "1"
       }
     }
   }
