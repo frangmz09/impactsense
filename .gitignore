@@ -22,4 +22,18 @@ ios/build/
 Thumbs.db
 *.log
 
-# Env secrets (ya existe en el repo pero por las dudas no lo pisamos)
+# Variables de entorno locales (el .env.example sí se versiona)
+.env
+
+# Compilación del backend
+backend-api/target/
+
+# Notas internas de trabajo (datos personales, no van al repo público)
+CLAUDE.md
+
+# Salidas de los scripts de prueba con emulador
+probar/*.log
+probar/sesiones.txt
+probar/adb-comandos.txt
+probar/_to_delete/
+app-mobile/android/_to_delete/
