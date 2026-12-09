@@ -1,0 +1,37 @@
+# Blueprint de Render: backend (Docker) + portal (sitio estático), los dos en el plan gratis.
+# La base de datos va en Neon (Postgres gratis, sin vencimiento): ver docs/despliegue.md.
+# Render pide en el primer despliegue los valores marcados con sync: false.
+services:
+  - type: web
+    name: impactsense-api
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerContext: ./backend-api # relativas a la raíz del repo
+    dockerfilePath: ./backend-api/Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: DATABASE_URL # jdbc:postgresql://<host-de-neon>/<base>?sslmode=require
+        sync: false
+      - key: DATABASE_USERNAME
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: IMPACTSENSE_JWT_SECRET
+        generateValue: true
+      - key: IMPACTSENSE_CORS_ORIGENES # la URL del portal, ej. https://impactsense-portal.onrender.com
+        sync: false
+      - key: JAVA_TOOL_OPTIONS # la instancia gratis tiene 512 MB
+        value: -XX:MaxRAMPercentage=75 -XX:+UseSerialGC
+
+  - type: web
+    name: impactsense-portal
+    runtime: static
+    rootDir: portal-web # el build corre dentro de esta carpeta
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./portal-web/dist # relativa a la raíz del repo
+    envVars:
+      - key: VITE_API_URL # la URL del backend, ej. https://impactsense-api.onrender.com
+        sync: false

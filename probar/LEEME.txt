@@ -1,0 +1,15 @@
+Scripts para probar todo sin los nodos (ver docs\pruebas-con-emulador.md).
+Doble clic en orden:
+  1-backend.cmd       mvn test + mvn spring-boot:run (dejar abierta la ventana)
+  2-corredores.cmd    sube 4 historias de sesiones simuladas y verifica el backend
+  3-emulador.cmd      prende el emulador de Android (AVD "truco", API 35)
+  4-app.cmd           compila e instala la app en el emulador (primera vez)
+  5-app-recargar.cmd  vuelve a abrir la app despues de cambiar el .env
+Cada script guarda su salida en un .log en esta carpeta.
+  6-portal.cmd        portal web del profesional en http://localhost:5173 (con el backend prendido)
+  7-adb.cmd           ejecuta cada linea de adb-comandos.txt como "adb <linea>" (salida en adb.log)
+  8-ver-sesiones.cmd  lista las ultimas sesiones de corredor.empeora en el backend
+
+Ojo al escribir con "adb shell input text": en modo desarrollo, dos "r" seguidas recargan la app
+si el campo esta dentro de un Modal (React Native no lo reconoce como campo de texto). Con el
+teclado en pantalla no pasa. Si hace falta, partir el texto: "cor" / "redo" / "r..." con pausas.
