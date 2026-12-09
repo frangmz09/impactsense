@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -28,11 +29,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class SesionService {
 
     private final SesionRepository sesiones;
+    private final SesionRevisadaRepository revisadas;
     private final UsuarioRepository usuarios;
     private final Clock reloj;
 
-    public SesionService(SesionRepository sesiones, UsuarioRepository usuarios, Clock reloj) {
+    public SesionService(SesionRepository sesiones, SesionRevisadaRepository revisadas, UsuarioRepository usuarios,
+                         Clock reloj) {
         this.sesiones = sesiones;
+        this.revisadas = revisadas;
         this.usuarios = usuarios;
         this.reloj = reloj;
     }
@@ -48,6 +52,7 @@ public class SesionService {
                 etiqueta, Instant.now(reloj));
 
         Map<Lado, MetricasCalculadas> porLado = new EnumMap<>(Lado.class);
+        Map<Lado, Double> contactos = new EnumMap<>(Lado.class);
         for (LadoRequest lado : req.lados()) {
             MetricasCalculadas metricas;
             try {
@@ -56,8 +61,19 @@ public class SesionService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
             }
             porLado.put(lado.lado(), metricas);
-            sesion.agregarMetrica(new MetricaLado(sesion, lado.lado(), metricas, lado.muestras()));
+            // Los tiempos solo sirven si hay uno por zancada; si no, la sesión se guarda igual, sin cadencia.
+            List<Long> tiempos = lado.tiemposMs() != null && lado.tiemposMs().size() == lado.muestras().size()
+                    ? lado.tiemposMs()
+                    : null;
+            Double contactosPorMinuto = CalculadoraMetricas.contactosPorMinuto(tiempos);
+            if (contactosPorMinuto != null) {
+                contactos.put(lado.lado(), contactosPorMinuto);
+            }
+            sesion.agregarMetrica(new MetricaLado(sesion, lado.lado(), metricas, lado.muestras(), tiempos,
+                    contactosPorMinuto));
         }
+        sesion.setCadenciaPpm(CalculadoraMetricas.cadenciaPpm(contactos.get(Lado.IZQ), contactos.get(Lado.DER)));
+        sesion.setPlanSesion(req.planSesion());
 
         if (req.modo() == Modo.BILATERAL) {
             sesion.setIndiceSimetriaPct(CalculadoraMetricas.indiceSimetriaPct(
@@ -79,7 +95,53 @@ public class SesionService {
 
     @Transactional
     public void eliminar(Long usuarioId, Long sesionId) {
-        sesiones.delete(buscar(usuarioId, sesionId));
+        Sesion sesion = buscar(usuarioId, sesionId);
+        revisadas.borrarDeSesion(sesion.getId());
+        sesiones.delete(sesion);
+    }
+
+    // ---------- revisión por parte del profesional (el acceso al atleta se verifica antes) ----------
+
+    /** Como listar(), pero cada sesión dice si ese profesional ya la revisó. */
+    @Transactional(readOnly = true)
+    public PaginaResponse<SesionResponse> listarParaProfesional(Long atletaId, Long profesionalId, Pageable pageable) {
+        PaginaResponse<SesionResponse> pagina = listar(atletaId, pageable);
+        List<Long> ids = pagina.contenido().stream().map(SesionResponse::id).toList();
+        Set<Long> vistas = ids.isEmpty() ? Set.of()
+                : revisadas.findByProfesionalIdAndSesionIdIn(profesionalId, ids).stream()
+                        .map(SesionRevisada::getSesionId)
+                        .collect(Collectors.toSet());
+        List<SesionResponse> contenido = pagina.contenido().stream()
+                .map(s -> s.conRevisada(vistas.contains(s.id())))
+                .toList();
+        return new PaginaResponse<>(contenido, pagina.pagina(), pagina.tamanio(), pagina.totalElementos(),
+                pagina.totalPaginas());
+    }
+
+    @Transactional
+    public void marcarRevisada(Long atletaId, Long profesionalId, Long sesionId, boolean revisada) {
+        buscar(atletaId, sesionId); // 404 si la sesión no es de ese atleta
+        if (!revisada) {
+            revisadas.borrar(profesionalId, sesionId);
+        } else if (!revisadas.existsByProfesionalIdAndSesionId(profesionalId, sesionId)) {
+            revisadas.save(new SesionRevisada(profesionalId, atletaId, sesionId, Instant.now(reloj)));
+        }
+    }
+
+    /** Marca como revisadas todas las sesiones pendientes del atleta. Devuelve cuántas marcó. */
+    @Transactional
+    public int marcarTodasRevisadas(Long atletaId, Long profesionalId) {
+        Instant ahora = Instant.now(reloj);
+        List<SesionRevisada> nuevas = sesiones.idsSinRevisar(atletaId, profesionalId).stream()
+                .map(id -> new SesionRevisada(profesionalId, atletaId, id, ahora))
+                .toList();
+        revisadas.saveAll(nuevas);
+        return nuevas.size();
+    }
+
+    @Transactional(readOnly = true)
+    public long contarSinRevisar(Long atletaId, Long profesionalId) {
+        return sesiones.contarSinRevisar(atletaId, profesionalId);
     }
 
     /** Mismo formato que el CSV que exporta la app (más la columna Lado). */

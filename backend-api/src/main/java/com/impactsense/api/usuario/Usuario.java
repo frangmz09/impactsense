@@ -35,6 +35,10 @@ public class Usuario {
     @Column(name = "creado_en", nullable = false)
     private Instant creadoEn;
 
+    /** Solo profesionales: código corto que el atleta ingresa en la app para compartirle sus datos. */
+    @Column(name = "codigo_invitacion", unique = true, length = 12)
+    private String codigoInvitacion;
+
     protected Usuario() {
     }
 
@@ -68,5 +72,13 @@ public class Usuario {
 
     public Instant getCreadoEn() {
         return creadoEn;
+    }
+
+    public String getCodigoInvitacion() {
+        return codigoInvitacion;
+    }
+
+    public void setCodigoInvitacion(String codigoInvitacion) {
+        this.codigoInvitacion = codigoInvitacion;
     }
 }

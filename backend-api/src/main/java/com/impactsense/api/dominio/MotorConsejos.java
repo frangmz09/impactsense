@@ -1,6 +1,9 @@
 package com.impactsense.api.dominio;
 
+import static com.impactsense.api.dominio.UmbralesBiomecanicos.AUMENTO_CADENCIA_MAX_PCT;
+import static com.impactsense.api.dominio.UmbralesBiomecanicos.AUMENTO_CADENCIA_MIN_PCT;
 import static com.impactsense.api.dominio.UmbralesBiomecanicos.PCT_ZANCADAS_RIESGO_ALERTA;
+import static com.impactsense.api.dominio.UmbralesBiomecanicos.RATIO_CARGA_ATENCION;
 import static com.impactsense.api.dominio.UmbralesBiomecanicos.SIMETRIA_ALERTA_PCT;
 import static com.impactsense.api.dominio.UmbralesBiomecanicos.SUBIDA_VILR_ALERTA_PCT;
 
@@ -43,6 +46,8 @@ public final class MotorConsejos {
         reglaZonaDeRiesgoSostenida(recientes).ifPresent(consejos::add);
         reglaAsimetriaBilateral(recientes).ifPresent(consejos::add);
         reglaBalanceConUnSensor(recientes, hoy, zona).ifPresent(consejos::add);
+        reglaCargaEnSubida(AnalizadorCarga.calcular(recientes, hoy, zona)).ifPresent(consejos::add);
+        reglaCadencia(comparacion).ifPresent(consejos::add);
 
         if (consejos.stream().allMatch(c -> c.nivel() == NivelConsejo.INFO)) {
             consejos.add(new Consejo("TODO_EN_RANGO", NivelConsejo.INFO,
@@ -69,6 +74,37 @@ public final class MotorConsejos {
                     actual.ptaPromedio())));
         }
         return Optional.empty();
+    }
+
+    /**
+     * Carga de impacto de los últimos 7 días 1,5 veces o más por encima del promedio semanal de 4 semanas
+     * (relación aguda:crónica, Gabbett 2016). Orientativo: ATENCION, no ALERTA.
+     */
+    static Optional<Consejo> reglaCargaEnSubida(CargaSemanal carga) {
+        if (carga.ratioAgudaCronica() == null || carga.ratioAgudaCronica() < RATIO_CARGA_ATENCION) {
+            return Optional.empty();
+        }
+        return Optional.of(new Consejo("CARGA_EN_SUBIDA", NivelConsejo.ATENCION, String.format(AR,
+                "Tu carga de impacto de los últimos 7 días es %.1f veces tu promedio semanal del último mes. "
+                        + "Los aumentos bruscos de carga se asocian con más lesiones: subí el volumen de a poco.",
+                carga.ratioAgudaCronica())));
+    }
+
+    /**
+     * Con el PTA semanal por encima del rango normal y una cadencia conocida, sugiere subirla un 5-10 %
+     * (Heiderscheit et al. 2011: con +5 % y +10 % bajó la energía absorbida por la rodilla).
+     */
+    static Optional<Consejo> reglaCadencia(ComparacionSemanal comparacion) {
+        VentanaSemanal actual = comparacion.actual();
+        if (actual.cadenciaPpm() == null
+                || (actual.semaforo() != Semaforo.AMARILLO && actual.semaforo() != Semaforo.ROJO)) {
+            return Optional.empty();
+        }
+        double cadencia = actual.cadenciaPpm();
+        return Optional.of(new Consejo("SUBIR_CADENCIA", NivelConsejo.INFO, String.format(AR,
+                "Tu cadencia promedio es de %.0f pasos por minuto. Probá subirla un 5 a 10 %% (%.0f a %.0f pasos/min) "
+                        + "manteniendo el ritmo: pasos más cortos y más frecuentes reducen la carga en cada apoyo.",
+                cadencia, cadencia * (1 + AUMENTO_CADENCIA_MIN_PCT / 100), cadencia * (1 + AUMENTO_CADENCIA_MAX_PCT / 100))));
     }
 
     /** VILR promedio de la semana un 20% o más por encima del de la semana anterior. */

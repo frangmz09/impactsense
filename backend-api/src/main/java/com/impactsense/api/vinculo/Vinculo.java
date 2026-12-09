@@ -33,6 +33,16 @@ public class Vinculo {
     @Column(name = "creado_en", nullable = false)
     private Instant creadoEn;
 
+    /** Indicación del profesional para este atleta: texto libre y límite de PTA para las alertas de la app. */
+    @Column(name = "nota", length = 1000)
+    private String nota;
+
+    @Column(name = "limite_pta_g")
+    private Double limitePtaG;
+
+    @Column(name = "indicacion_actualizada_en")
+    private Instant indicacionActualizadaEn;
+
     protected Vinculo() {
     }
 
@@ -56,5 +66,23 @@ public class Vinculo {
 
     public Instant getCreadoEn() {
         return creadoEn;
+    }
+
+    public String getNota() {
+        return nota;
+    }
+
+    public Double getLimitePtaG() {
+        return limitePtaG;
+    }
+
+    public Instant getIndicacionActualizadaEn() {
+        return indicacionActualizadaEn;
+    }
+
+    public void actualizarIndicacion(String nota, Double limitePtaG, Instant ahora) {
+        this.nota = nota;
+        this.limitePtaG = limitePtaG;
+        this.indicacionActualizadaEn = ahora;
     }
 }

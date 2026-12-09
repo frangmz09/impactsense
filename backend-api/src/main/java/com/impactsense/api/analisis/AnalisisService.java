@@ -1,11 +1,14 @@
 package com.impactsense.api.analisis;
 
+import com.impactsense.api.dominio.AnalizadorCarga;
 import com.impactsense.api.dominio.AnalizadorSemanal;
 import com.impactsense.api.dominio.ComparacionSemanal;
 import com.impactsense.api.dominio.Lado;
 import com.impactsense.api.dominio.MetricasCalculadas;
 import com.impactsense.api.dominio.MotorConsejos;
+import com.impactsense.api.dominio.ProgresoPlan;
 import com.impactsense.api.dominio.ResumenSesion;
+import com.impactsense.api.dominio.SesionPlan;
 import com.impactsense.api.sesion.Sesion;
 import com.impactsense.api.sesion.SesionRepository;
 import java.time.Clock;
@@ -25,7 +28,7 @@ public class AnalisisService {
     static final String AVISO = "Indicadores orientativos generados en el marco de un Trabajo Final de Grado; "
             + "no constituyen un diagnóstico clínico.";
 
-    /** Cubre las ventanas de 7 + 7 días y la de 14 días de la regla de una sola pierna, con margen. */
+    /** Cubre las ventanas de 7 + 7 días, la de 14 días de la regla de una sola pierna y las 4 semanas de la carga. */
     private static final int DIAS_DE_HISTORIA = 28;
 
     private final SesionRepository sesiones;
@@ -49,12 +52,23 @@ public class AnalisisService {
                 .toList();
 
         ComparacionSemanal comparacion = AnalizadorSemanal.comparar(resumenes, hoy, zona);
-        return new PanelResponse(comparacion, MotorConsejos.evaluar(resumenes, comparacion, hoy, zona), AVISO);
+        List<SesionPlan> sesionesPlan = sesiones
+                .findTop20ByUsuarioIdAndPlanSesionIsNotNullOrderByInicioDesc(usuarioId)
+                .stream()
+                .map(s -> new SesionPlan(s.getInicio(), s.getPlanSesion(), s.getPtaPromedio()))
+                .toList();
+        return new PanelResponse(
+                comparacion,
+                AnalizadorCarga.calcular(resumenes, hoy, zona),
+                ProgresoPlan.desde(sesionesPlan),
+                MotorConsejos.evaluar(resumenes, comparacion, hoy, zona),
+                AVISO);
     }
 
     static ResumenSesion aResumen(Sesion sesion) {
         Map<Lado, MetricasCalculadas> porLado = new EnumMap<>(Lado.class);
         sesion.getMetricas().forEach(m -> porLado.put(m.getLado(), m.aMetricas()));
-        return new ResumenSesion(sesion.getInicio(), sesion.getModo(), porLado, sesion.getIndiceSimetriaPct());
+        return new ResumenSesion(sesion.getInicio(), sesion.getModo(), porLado, sesion.getIndiceSimetriaPct(),
+                sesion.getCadenciaPpm());
     }
 }

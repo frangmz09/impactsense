@@ -37,7 +37,7 @@ public final class AnalizadorSemanal {
                 .toList();
 
         if (metricas.isEmpty()) {
-            return new VentanaSemanal(desde, hasta, 0, null, null, null, null);
+            return new VentanaSemanal(desde, hasta, 0, null, null, null, null, null, null);
         }
 
         // PTA y % en riesgo son magnitudes por zancada: se ponderan por cantidad
@@ -48,8 +48,19 @@ public final class AnalizadorSemanal {
         double riesgo = metricas.stream().mapToDouble(m -> m.pctZancadasRiesgo() * m.zancadas()).sum() / zancadas;
         double vilr = metricas.stream().mapToDouble(MetricasCalculadas::vilrGms).average().orElse(0.0);
 
+        // Cadencia: promedio de las sesiones que la tienen, ponderado por zancadas.
+        double sumaCadencia = 0;
+        int zancadasConCadencia = 0;
+        for (ResumenSesion sesion : dentro) {
+            if (sesion.cadenciaPpm() != null) {
+                sumaCadencia += sesion.cadenciaPpm() * sesion.zancadas();
+                zancadasConCadencia += sesion.zancadas();
+            }
+        }
+        Double cadencia = zancadasConCadencia > 0 ? sumaCadencia / zancadasConCadencia : null;
+        double carga = dentro.stream().mapToDouble(ResumenSesion::cargaImpacto).sum();
         return new VentanaSemanal(desde, hasta, dentro.size(), pta, vilr, riesgo,
-                UmbralesBiomecanicos.semaforoPara(pta));
+                UmbralesBiomecanicos.semaforoPara(pta), cadencia, carga);
     }
 
     static Double variacionPct(Double anterior, Double actual) {

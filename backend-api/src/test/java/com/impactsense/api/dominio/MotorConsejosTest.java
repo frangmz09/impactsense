@@ -109,4 +109,52 @@ class MotorConsejosTest {
 
         assertThat(codigos(consejos)).contains("ALTERNAR_PIERNA");
     }
+
+    static ResumenSesion conCadencia(Duration hace, double ptaPromedio, double cadencia) {
+        return new ResumenSesion(AHORA.minus(hace), Modo.SINGLE,
+                Map.of(Lado.IZQ, new MetricasCalculadas(ptaPromedio + 1, ptaPromedio, 0.005, 100, 0, false)), null,
+                cadencia);
+    }
+
+    @Test
+    void conPtaAltoYCadenciaConocidaSugiereSubirlaUn5a10PorCiento() {
+        List<Consejo> consejos = evaluar(List.of(conCadencia(Duration.ofHours(2), 7.8, 160)));
+
+        Consejo cadencia = consejos.stream().filter(c -> c.codigo().equals("SUBIR_CADENCIA")).findFirst().orElseThrow();
+        assertThat(cadencia.nivel()).isEqualTo(NivelConsejo.INFO);
+        assertThat(cadencia.mensaje()).contains("160 pasos").contains("168 a 176");
+    }
+
+    @Test
+    void conPtaNormalNoOpinaSobreLaCadencia() {
+        assertThat(codigos(evaluar(List.of(conCadencia(Duration.ofHours(2), 6.0, 160)))))
+                .doesNotContain("SUBIR_CADENCIA")
+                .contains("TODO_EN_RANGO");
+    }
+
+    @Test
+    void subidaBruscaDeLaCargaDeImpactoDisparaAtencion() {
+        // Esta semana: 3 salidas; las 3 semanas anteriores: 1 por semana. Todas de 100 zancadas a 6 g.
+        List<Consejo> consejos = evaluar(List.of(
+                single(Duration.ofDays(1), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(3), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(5), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(9), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(16), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(23), Lado.IZQ, 6.0, 0, 0.005)));
+
+        // aguda 1800 / crónica (1800 + 600 + 600 + 600) / 4 = 900 -> 2,0
+        Consejo carga = consejos.stream().filter(c -> c.codigo().equals("CARGA_EN_SUBIDA")).findFirst().orElseThrow();
+        assertThat(carga.mensaje()).contains("2,0 veces");
+    }
+
+    @Test
+    void cargaParejaNoDisparaElConsejoDeCarga() {
+        assertThat(codigos(evaluar(List.of(
+                single(Duration.ofDays(1), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(9), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(16), Lado.IZQ, 6.0, 0, 0.005),
+                single(Duration.ofDays(23), Lado.IZQ, 6.0, 0, 0.005)))))
+                .doesNotContain("CARGA_EN_SUBIDA");
+    }
 }

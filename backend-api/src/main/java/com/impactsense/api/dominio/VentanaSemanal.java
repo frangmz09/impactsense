@@ -10,5 +10,7 @@ public record VentanaSemanal(
         Double ptaPromedio,
         Double vilrPromedio,
         Double pctZancadasRiesgo,
-        Semaforo semaforo) {
+        Semaforo semaforo,
+        Double cadenciaPpm,
+        Double cargaImpacto) {
 }

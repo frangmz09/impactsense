@@ -29,7 +29,7 @@ public class VinculoController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public VinculoResponse vincular(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NuevoVinculoRequest req) {
-        return service.vincular(UsuarioActual.id(jwt), req.emailProfesional());
+        return service.vincular(UsuarioActual.id(jwt), req);
     }
 
     @GetMapping

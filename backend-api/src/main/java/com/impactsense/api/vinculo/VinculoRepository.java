@@ -15,5 +15,7 @@ public interface VinculoRepository extends JpaRepository<Vinculo, Long> {
 
     boolean existsByAtletaIdAndProfesionalId(Long atletaId, Long profesionalId);
 
+    Optional<Vinculo> findByAtletaIdAndProfesionalId(Long atletaId, Long profesionalId);
+
     Optional<Vinculo> findByIdAndAtletaId(Long id, Long atletaId);
 }

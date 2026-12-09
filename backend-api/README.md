@@ -13,7 +13,14 @@ Requisitos: JDK 17 o superior (`java -version`).
 
 Arranca en `http://localhost:8080` con el perfil `dev`: base H2 en memoria, que se borra al apagarlo. No hace falta instalar ninguna base de datos.
 
-> Este proyecto se escribió sin poder compilarlo en el entorno donde se generó (sin acceso a Maven Central). La lógica de `dominio/` sí se verificó con `javac` y casos de prueba. **El primer `mvn test` en tu máquina es la verificación real del resto**: si algo falla, el mensaje de error dice el archivo y la línea.
+> Las pruebas (`mvn test`) corren en GitHub Actions en cada push; ver el README principal.
+
+### Prueba de punta a punta sin hardware
+
+Con el servidor levantado: `node scripts/emular-corredor.mjs`. Simula cuatro corredores (estable, empeora,
+asimetría con dos nodos y un solo nodo alternando pierna) con dos semanas de sesiones generadas por el gemelo
+del firmware, y verifica métricas, panel semanal, consejos, portal del profesional y reglas de acceso.
+Detalle en `docs/pruebas-con-emulador.md`.
 
 ## Endpoints
 
@@ -30,12 +37,17 @@ Todos menos registro, login y health piden el header `Authorization: Bearer <tok
 | GET | `/api/sesiones/{id}/csv` | CSV con el mismo formato que exporta la app (+ columna `Lado`) |
 | DELETE | `/api/sesiones/{id}` | Borra una sesión |
 | GET | `/api/analisis/panel` | Últimos 7 días vs. 7 anteriores + semáforo + consejos |
-| POST | `/api/vinculos` | El atleta comparte sus datos con un profesional (`{"emailProfesional": "..."}`) |
-| GET | `/api/vinculos` | Profesionales vinculados |
+| POST | `/api/vinculos` | El atleta comparte sus datos con un profesional: `{"codigo": "K7P-4QX"}` (código de invitación) o `{"emailProfesional": "..."}` |
+| GET | `/api/vinculos` | Profesionales vinculados, cada uno con su `indicacion` vigente (nota + `limitePtaG`) o `null` |
 | DELETE | `/api/vinculos/{id}` | Deja de compartir |
-| GET | `/api/profesional/atletas` | (rol PROFESIONAL) Atletas vinculados |
+| GET | `/api/profesional/codigo` | (rol PROFESIONAL) Su código de invitación (se crea la primera vez) |
+| POST | `/api/profesional/codigo` | (PROFESIONAL) Código nuevo; el anterior deja de servir (los vínculos hechos siguen) |
+| GET | `/api/profesional/atletas` | (rol PROFESIONAL) Atletas vinculados, con `sesionesSinRevisar` |
+| GET / PUT | `/api/profesional/atletas/{id}/indicacion` | (PROFESIONAL) Nota (≤ 1000) y límite de PTA (2–20 g) para el atleta; con los dos vacíos se borra |
+| PUT / DELETE | `/api/profesional/atletas/{id}/sesiones/{sesionId}/revision` | (PROFESIONAL) Marca o desmarca una sesión como revisada |
+| POST | `/api/profesional/atletas/{id}/sesiones/revision` | (PROFESIONAL) Marca todas como revisadas → `{"marcadas": n}` |
 | GET | `/api/profesional/atletas/{id}/panel` | (PROFESIONAL) Panel del atleta |
-| GET | `/api/profesional/atletas/{id}/sesiones` | (PROFESIONAL) Historial del atleta |
+| GET | `/api/profesional/atletas/{id}/sesiones` | (PROFESIONAL) Historial del atleta; cada sesión trae `revisada` (para el atleta es `null`) |
 | GET | `/api/profesional/atletas/{id}/sesiones/{sesionId}/csv` | (PROFESIONAL) CSV de una sesión |
 | GET | `/actuator/health` | Estado del servicio (para Railway/Render) |
 
@@ -103,6 +115,7 @@ El `Dockerfile` arma la imagen con perfil `prod`. El esquema se crea solo (`ddl-
 
 ## Próximos pasos
 
-1. Correr `mvn test` en tu PC y arreglar lo que salte.
-2. App: pantalla de login y envío de la sesión al backend al terminar el ensayo (además del CSV local).
-3. Portal web del profesional (React/Next.js) sobre `/api/profesional/**`.
+1. ~~Correr `mvn test`~~: 22/22 OK (22/11/2026).
+2. ~~App: login y envío de sesiones~~: hecho, con cola offline y pantalla "Mi progreso".
+3. ~~Portal web del profesional~~: `portal-web/` (React + Vite). En la app, Cuenta → Compartir con mi profesional.
+4. Desplegar: backend en Railway/Render con Postgres (Neon) y el portal como sitio estático.

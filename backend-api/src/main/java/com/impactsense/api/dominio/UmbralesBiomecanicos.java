@@ -29,6 +29,26 @@ public final class UmbralesBiomecanicos {
 
     public static final double PCT_ZANCADAS_RIESGO_ALERTA = 30.0;
 
+    // --- Cadencia (Heiderscheit et al., Med Sci Sports Exerc 2011;43(2):296-302) ---
+    /** Rango plausible de contactos por minuto de UNA pierna en carrera (fuera de esto, la cadencia se descarta). */
+    public static final double CONTACTOS_MIN_POR_PIERNA = 60.0;
+    public static final double CONTACTOS_MAX_POR_PIERNA = 120.0;
+    /** Mínimo de zancadas de una pierna para estimar la cadencia. */
+    public static final int ZANCADAS_MIN_CADENCIA = 10;
+    /** Aumento de cadencia sugerido cuando el PTA está alto: +5 % a +10 % sobre la propia. */
+    public static final double AUMENTO_CADENCIA_MIN_PCT = 5.0;
+    public static final double AUMENTO_CADENCIA_MAX_PCT = 10.0;
+
+    // --- Carga de impacto acumulada (Gabbett, Br J Sports Med 2016;50:273-280) ---
+    /**
+     * Relación aguda:crónica (últimos 7 días / promedio semanal de las últimas 4 semanas) desde la cual se
+     * sugiere progresar más despacio. Orientativo: la relación está cuestionada en la literatura
+     * (Impellizzeri et al., Sports Med 2021;51:581-592), por eso dispara un consejo de ATENCIÓN, no una alerta.
+     */
+    public static final double RATIO_CARGA_ATENCION = 1.5;
+    /** Semanas (de las 4) con datos necesarias para calcular la relación aguda:crónica. */
+    public static final int SEMANAS_MIN_CARGA = 3;
+
     /** Cota de cordura: el pico vectorial más alto medido en el drop test fue 25,18 g. */
     public static final double MAX_MUESTRA_G = 40.0;
 

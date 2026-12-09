@@ -3,10 +3,12 @@ package com.impactsense.api;
 import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -253,5 +255,178 @@ class ApiFlujoTest {
         mvc.perform(get("/api/profesional/atletas/{id}/panel", atletaId)
                         .header(HttpHeaders.AUTHORIZATION, bearer(otroProfesional)))
                 .andExpect(status().isNotFound());
+    }
+
+    // ---------- código de invitación, indicación y sesiones revisadas ----------
+
+    @Test
+    void codigoDeInvitacionIndicacionYSesionesRevisadas() throws Exception {
+        JsonNode atleta = registrar("ATLETA");
+        JsonNode profesional = registrar("PROFESIONAL");
+        long atletaId = idDe(atleta);
+
+        // El atleta no tiene código; el profesional sí, estable hasta que pide uno nuevo.
+        mvc.perform(get("/api/profesional/codigo").header(HttpHeaders.AUTHORIZATION, bearer(atleta)))
+                .andExpect(status().isForbidden());
+        String codigo = json.readTree(mvc.perform(get("/api/profesional/codigo")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.codigo").value(matchesPattern("[A-Z2-9]{3}-[A-Z2-9]{3}")))
+                .andReturn().getResponse().getContentAsString()).get("codigo").asText();
+        mvc.perform(get("/api/profesional/codigo").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$.codigo").value(codigo));
+
+        // Código mal escrito → 404; en minúsculas y sin guion → vincula.
+        mvc.perform(post("/api/vinculos").header(HttpHeaders.AUTHORIZATION, bearer(atleta))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"codigo\": \"ZZZ-ZZZ9\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/vinculos").header(HttpHeaders.AUTHORIZATION, bearer(atleta))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        String escrito = codigo.replace("-", " ").toLowerCase(Locale.ROOT);
+        mvc.perform(post("/api/vinculos").header(HttpHeaders.AUTHORIZATION, bearer(atleta))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"codigo\": \"%s\"}".formatted(escrito)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.profesional.id").value(Math.toIntExact(idDe(profesional))))
+                .andExpect(jsonPath("$.indicacion").value(nullValue()));
+
+        // Código nuevo: el viejo deja de servir para vincular a otro atleta.
+        String nuevo = json.readTree(mvc.perform(post("/api/profesional/codigo")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get("codigo").asText();
+        JsonNode otroAtleta = registrar("ATLETA");
+        if (!nuevo.equals(codigo)) {
+            mvc.perform(post("/api/vinculos").header(HttpHeaders.AUTHORIZATION, bearer(otroAtleta))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"codigo\": \"%s\"}".formatted(codigo)))
+                    .andExpect(status().isNotFound());
+        }
+
+        // Indicación: límite fuera de rango → 400; válida → el atleta la ve en sus vínculos.
+        mvc.perform(put("/api/profesional/atletas/{id}/indicacion", atletaId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"limitePtaG\": 1.0}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/profesional/atletas/{id}/indicacion", atletaId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nota\": \"  Bajá el ritmo esta semana.  \", \"limitePtaG\": 7.5}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nota").value("Bajá el ritmo esta semana."))
+                .andExpect(jsonPath("$.actualizadaEn").exists());
+        mvc.perform(get("/api/vinculos").header(HttpHeaders.AUTHORIZATION, bearer(atleta)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].indicacion.limitePtaG").value(closeTo(7.5, 1e-9)))
+                .andExpect(jsonPath("$[0].indicacion.nota").value("Bajá el ritmo esta semana."));
+        mvc.perform(put("/api/profesional/atletas/{id}/indicacion", idDe(otroAtleta))
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nota\": \"hola\"}"))
+                .andExpect(status().isNotFound());
+
+        // Sesiones revisadas: dos sesiones, se marca una, después todas.
+        long s1 = json.readTree(postSesion(atleta, sesion("SINGLE", IZQ)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).get("id").asLong();
+        postSesion(atleta, sesion("BILATERAL", IZQ + "," + DER)).andExpect(status().isCreated());
+        mvc.perform(get("/api/profesional/atletas").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$[0].sesionesSinRevisar").value(2));
+        mvc.perform(put("/api/profesional/atletas/{a}/sesiones/{s}/revision", atletaId, s1)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isNoContent());
+        mvc.perform(put("/api/profesional/atletas/{a}/sesiones/{s}/revision", atletaId, s1)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isNoContent()); // idempotente
+        mvc.perform(get("/api/profesional/atletas").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$[0].sesionesSinRevisar").value(1));
+        mvc.perform(get("/api/profesional/atletas/{id}/sesiones", atletaId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$.contenido[?(@.id == %d)].revisada".formatted(s1)).value(hasItem(true)))
+                .andExpect(jsonPath("$.contenido[?(@.id != %d)].revisada".formatted(s1)).value(hasItem(false)));
+        mvc.perform(get("/api/sesiones").header(HttpHeaders.AUTHORIZATION, bearer(atleta)))
+                .andExpect(jsonPath("$.contenido[0].revisada").value(nullValue()));
+        mvc.perform(post("/api/profesional/atletas/{a}/sesiones/revision", atletaId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.marcadas").value(1));
+        mvc.perform(get("/api/profesional/atletas").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$[0].sesionesSinRevisar").value(0));
+        mvc.perform(delete("/api/profesional/atletas/{a}/sesiones/{s}/revision", atletaId, s1)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/profesional/atletas").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$[0].sesionesSinRevisar").value(1));
+
+        // Una sesión de otro atleta no se puede marcar, y borrar la sesión no deja la marca colgada.
+        long ajena = json.readTree(postSesion(otroAtleta, sesion("SINGLE", IZQ)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).get("id").asLong();
+        mvc.perform(put("/api/profesional/atletas/{a}/sesiones/{s}/revision", atletaId, ajena)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/sesiones/{id}", s1).header(HttpHeaders.AUTHORIZATION, bearer(atleta)))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/profesional/atletas").header(HttpHeaders.AUTHORIZATION, bearer(profesional)))
+                .andExpect(jsonPath("$[0].sesionesSinRevisar").value(0));
+    }
+
+    // ---------- cadencia, carga y plan de reentrenamiento ----------
+
+    /** Una pierna con zancadas iguales, una cada intervaloMs, con los tiempos de llegada. */
+    private static String ladoConTiempos(String lado, int zancadas, double pta, long intervaloMs) {
+        StringBuilder muestras = new StringBuilder();
+        StringBuilder tiempos = new StringBuilder();
+        for (int i = 0; i < zancadas; i++) {
+            if (i > 0) {
+                muestras.append(',');
+                tiempos.append(',');
+            }
+            muestras.append(pta);
+            tiempos.append(i * intervaloMs);
+        }
+        return "{\"lado\": \"%s\", \"muestras\": [%s], \"tiemposMs\": [%s]}".formatted(lado, muestras, tiempos);
+    }
+
+    private static String sesionDelPlan(Instant inicio, double pta, Integer planSesion) {
+        String lados = ladoConTiempos("IZQ", 20, pta, 700) + "," + ladoConTiempos("DER", 20, pta, 700);
+        return """
+                {"inicio": "%s", "duracionSegundos": 900, "modo": "BILATERAL", "umbralG": 10.0,
+                 "planSesion": %s, "lados": [%s]}
+                """.formatted(inicio, planSesion, lados);
+    }
+
+    @Test
+    void cadenciaCargaYPlanDeReentrenamiento() throws Exception {
+        JsonNode atleta = registrar("ATLETA");
+        Instant ahora = Instant.now();
+
+        // Evaluación inicial: 20 zancadas por pierna a 9 g, una cada 700 ms -> 85,71 contactos/min por pierna.
+        postSesion(atleta, sesionDelPlan(ahora.minus(3, ChronoUnit.HOURS), 9.0, 0))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.planSesion").value(0))
+                .andExpect(jsonPath("$.cadenciaPpm").value(closeTo(171.43, 0.01)))
+                .andExpect(jsonPath("$.cargaImpacto").value(closeTo(360.0, 1e-9)));
+
+        // Sesión 1 del plan, a 6 g.
+        postSesion(atleta, sesionDelPlan(ahora.minus(1, ChronoUnit.HOURS), 6.0, 1))
+                .andExpect(status().isCreated());
+
+        // Tiempos con distinto largo que las muestras: se guarda igual, sin cadencia.
+        postSesion(atleta, sesion("SINGLE", "{\"lado\": \"IZQ\", \"muestras\": [5.0, 5.0], \"tiemposMs\": [0]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cadenciaPpm").value(nullValue()))
+                .andExpect(jsonPath("$.planSesion").value(nullValue()));
+
+        // El plan tiene 8 sesiones.
+        postSesion(atleta, sesionDelPlan(ahora, 6.0, 9)).andExpect(status().isBadRequest());
+
+        mvc.perform(get("/api/analisis/panel").header(HttpHeaders.AUTHORIZATION, bearer(atleta)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.plan.ptaInicial").value(9.0))
+                .andExpect(jsonPath("$.plan.objetivoG").value(4.5))
+                .andExpect(jsonPath("$.plan.sesionesCompletadas").value(1))
+                .andExpect(jsonPath("$.plan.reduccionPct").value(closeTo(33.33, 0.01)))
+                .andExpect(jsonPath("$.plan.sesiones.length()").value(2))
+                // 360 + 240 + 10
+                .andExpect(jsonPath("$.carga.ultimos7Dias").value(closeTo(610.0, 1e-9)))
+                .andExpect(jsonPath("$.carga.ratioAgudaCronica").value(nullValue()))
+                .andExpect(jsonPath("$.comparacion.actual.cadenciaPpm").value(closeTo(171.43, 0.01)));
     }
 }

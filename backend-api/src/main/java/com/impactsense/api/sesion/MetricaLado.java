@@ -58,6 +58,14 @@ public class MetricaLado {
     @Column(nullable = false, length = 500_000)
     private String muestras;
 
+    /** Momento de cada zancada (ms desde el inicio), separados por ";". null en sesiones sin tiempos. */
+    @Column(length = 500_000)
+    private String tiempos;
+
+    /** Contactos por minuto de esta pierna (mediana de los intervalos). null si no hay tiempos. */
+    @Column(name = "contactos_por_minuto")
+    private Double contactosPorMinuto;
+
     protected MetricaLado() {
     }
 
@@ -71,6 +79,19 @@ public class MetricaLado {
         this.pctZancadasRiesgo = metricas.pctZancadasRiesgo();
         this.superoUmbral = metricas.superoUmbral();
         this.muestras = muestras.stream().map(String::valueOf).collect(Collectors.joining(SEPARADOR));
+    }
+
+    public MetricaLado(Sesion sesion, Lado lado, MetricasCalculadas metricas, List<Double> muestras,
+                       List<Long> tiemposMs, Double contactosPorMinuto) {
+        this(sesion, lado, metricas, muestras);
+        this.tiempos = tiemposMs == null
+                ? null
+                : tiemposMs.stream().map(String::valueOf).collect(Collectors.joining(SEPARADOR));
+        this.contactosPorMinuto = contactosPorMinuto;
+    }
+
+    public Double getContactosPorMinuto() {
+        return contactosPorMinuto;
     }
 
     public MetricasCalculadas aMetricas() {

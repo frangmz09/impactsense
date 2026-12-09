@@ -9,6 +9,11 @@ public record MetricasCalculadas(
         double pctZancadasRiesgo,
         boolean superoUmbral) {
 
+    /** Carga de impacto de la pierna: suma del PTA de todas las zancadas (g). */
+    public double cargaImpacto() {
+        return ptaPromedio * zancadas;
+    }
+
     public Semaforo semaforo() {
         return UmbralesBiomecanicos.semaforoPara(ptaPromedio);
     }

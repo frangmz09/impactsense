@@ -50,6 +50,14 @@ public class Sesion {
     @Column(name = "indice_simetria_pct")
     private Double indiceSimetriaPct;
 
+    /** Pasos por minuto (las dos piernas). null si la app no mandó los tiempos de cada zancada. */
+    @Column(name = "cadencia_ppm")
+    private Double cadenciaPpm;
+
+    /** Plan de reentrenamiento: 0 = evaluación inicial, 1 a 8 = sesión del plan; null = sesión común. */
+    @Column(name = "plan_sesion")
+    private Integer planSesion;
+
     /** Texto libre, ej. el "Nombre del atleta" opcional de la app o una nota. */
     @Column(length = 200)
     private String etiqueta;
@@ -80,6 +88,33 @@ public class Sesion {
 
     public void setIndiceSimetriaPct(Double indiceSimetriaPct) {
         this.indiceSimetriaPct = indiceSimetriaPct;
+    }
+
+    public void setCadenciaPpm(Double cadenciaPpm) {
+        this.cadenciaPpm = cadenciaPpm;
+    }
+
+    public void setPlanSesion(Integer planSesion) {
+        this.planSesion = planSesion;
+    }
+
+    public Double getCadenciaPpm() {
+        return cadenciaPpm;
+    }
+
+    public Integer getPlanSesion() {
+        return planSesion;
+    }
+
+    /** Suma del PTA de todas las zancadas de la sesión (las dos piernas si hay dos sensores). */
+    public double getCargaImpacto() {
+        return metricas.stream().mapToDouble(m -> m.aMetricas().cargaImpacto()).sum();
+    }
+
+    /** PTA promedio de la sesión, ponderado por zancadas si hay dos piernas. */
+    public double getPtaPromedio() {
+        int zancadas = metricas.stream().mapToInt(m -> m.aMetricas().zancadas()).sum();
+        return zancadas == 0 ? 0.0 : getCargaImpacto() / zancadas;
     }
 
     public Long getId() {
