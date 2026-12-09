@@ -2,8 +2,6 @@
 
 Nov 17, 2026 · Fran
 
-> Copia en el repo del documento vivo: https://claude.ai/artifact/JtAjGF6JDk2TNN929kXQGQ (actualizada el 20/11/2026). Si cambia uno, actualizar el otro.
-
 Dos nodos idénticos, armados en placa perforada soldada, con el mismo hardware y firmware que el prototipo ya validado; lo único que cambia entre ellos es la identidad IZQ/DER.
 
 ## Decisiones de diseño
@@ -74,32 +72,34 @@ Los carritos están armados en tu Chrome, sin pagar. Quedan dos: Unoelectro y Me
 
 **Antes de pagar**
 
-- [x] Batería elegida: 902030 de 500 mAh.
+- [x] Batería: se descartó la 902030 (el vendedor cotizó unos $15.000 de envío desde Córdoba). Comprada en TodoPila: 2 × LP503450 de 1000 mAh.
 - [x] Herramientas: ya tenés soldador, multímetro y cable USB-C de datos.
-- [ ] Unoelectro: calcular el envío con tu código postal, o elegir retiro en Lanús (Catamarca 2413, lunes a viernes de 9 a 14).
-- [ ] Confirmar precio y stock en cada carrito: pueden cambiar de un día para el otro.
+- [x] Unoelectro: entrega con Flex a domicilio ($7.371).
+- [x] Confirmar precio y stock en cada carrito: pueden cambiar de un día para el otro.
 
-**Unoelectro (web) — $20.091 más envío**
+**Unoelectro (web) — comprado el 25/11: $28.113 con envío Flex**
 
-- [ ] 3 × [ESP32-C3 SuperMini USB-C](https://www.unoelectro.com.ar/productos/placa-de-desarrollo-esp32-c3-super-mini-usb-c-1ulhi/) — $5.467 c/u
-- [ ] 3 × [TP4056 USB-C con protección](https://www.unoelectro.com.ar/productos/modulo-tp4056-bateria-litio-proteccion-tipo-c-unoelectro/) — $1.230 c/u
+- [x] 3 × [ESP32-C3 SuperMini USB-C](https://www.unoelectro.com.ar/productos/placa-de-desarrollo-esp32-c3-super-mini-usb-c-1ulhi/) — $5.467 c/u
+- [x] 3 × [TP4056 USB-C con protección](https://www.unoelectro.com.ar/productos/modulo-tp4056-bateria-litio-proteccion-tipo-c-unoelectro/) — $1.230 c/u
 
-**MercadoLibre (un solo pago) — $63.502 con envío**
+**MercadoLibre (un solo pago) — $75.809 con envíos, comprado el 25/11**
 
-- [ ] Duaitek: 3 × [MPU6050 GY-521](https://www.mercadolibre.com.ar/up/MLAU122653460) — $6.580 c/u
-- [ ] Duaitek: [40 cables dupont macho-macho de 20 cm](https://www.mercadolibre.com.ar/up/MLAU129979919) — $3.640. Con los sensores, envío gratis.
-- [ ] ELUMILED: 5 llaves corredera de 3 pines — $5.428
-- [ ] ELUMILED: placa experimental fenólica de 10 × 6 cm (alcanza para los dos nodos) — $10.530. Con las llaves, envío gratis.
-- [ ] ELECTROBENSA: estaño 60/40 de 0,8 mm, tubo de 16 g — $7.384
-- [ ] ELECTROBENSA: termocontraíble de 2 mm, rollo de 10 m — $7.862. Con el estaño, envío gratis.
-- [ ] CYBEROFICE: resistencias de 3 kΩ SMD 0805, pack × 10 — $3.927, más $4.990 de envío
+- [x] Duaitek: 3 × [MPU6050 GY-521](https://www.mercadolibre.com.ar/up/MLAU122653460) — $6.580 c/u
+- [x] Duaitek: [40 cables dupont macho-macho de 20 cm](https://www.mercadolibre.com.ar/up/MLAU129979919) — $3.640. Con los sensores, envío gratis.
+- [x] ELUMILED: 5 llaves corredera de 3 pines — $5.428
+- [x] ELUMILED: placa experimental fenólica de 10 × 6 cm (alcanza para los dos nodos) — $10.530. Con las llaves, envío gratis.
+- [x] ELECTROBENSA: estaño 60/40 de 0,8 mm, tubo de 16 g — $7.384
+- [x] ELECTROBENSA: termocontraíble de 2 mm, rollo de 10 m — $7.862. Con el estaño, envío gratis.
+- [x] CYBEROFICE: resistencias de 3 kΩ SMD 0805, pack × 10 — $3.927, más $4.990 de envío
+- [x] CEL TEK (Aitech): [flux en pasta Yaxun YX-20](https://www.mercadolibre.com.ar/up/MLAU241433487) — $3.051, más $4.990 de envío. Ninguno de los otros vendedores del carrito vende flux.
+- [x] CEL TEK (Aitech): [pinza curva de punta fina Yaxun YX-15A antiestática](https://www.mercadolibre.com.ar/pinza-punta-brusela-curva-yaxun-yx15a-esd-precision-celular/p/MLA2125876810) — $3.778. Viaja con el flux, sin otro envío.
 
 **Baterías (MercadoLibre, con "Comprar ahora")**
 
 Las LiPo no se pueden agregar al carrito: el envío se arregla con el vendedor.
 
-- [ ] Preguntarle a Tecnoliveusa (Río Cuarto, Córdoba) el costo de envío, si la batería trae placa de protección y qué conector tiene.
-- [ ] Comprar 2 × [LiPo 902030 de 500 mAh](https://www.mercadolibre.com.ar/up/MLAU135123978) (9 × 20 × 30 mm) — $9.889 c/u.
+- [x] Tecnoliveusa (Río Cuarto, Córdoba) respondió unos $15.000 de envío y no aclaró protección ni conector: la 902030 queda descartada.
+- [x] Comprado el 25/11 (pedido #052840, $52.970): 2 × celda LP503450 de 3,7 V y 1000 mAh (5 × 34 × 50 mm), porque la 603048 no tenía stock. Plan original: comprar 2 × LiPo de 3,7 V, una celda, del mismo modelo, de 500 a 1000 mAh, en [TodoPila](https://todopila.com.ar/) (Pasteur 576, lunes a viernes de 11 a 17). En su web hay una 603048 de 850 mAh a $22.125 c/u. Anotar las medidas para la carcasa.
 
 **En persona**
 
@@ -156,9 +156,9 @@ Cada etapa termina con una prueba: si algo falla, falla en una sola pieza y no e
 **Etapa 0 — Probar antes de soldar**
 
 - [ ] Rotular con cinta de papel "IZQ" y "DER" cada SuperMini, GY-521, TP4056 y batería. Los repuestos van aparte.
-- [ ] Flashear la SuperMini IZQ con `NODE_SIDE "IZQ"` y la DER con `NODE_SIDE "DER"` (ver Firmware).
+- [ ] Flashear las dos SuperMini con el mismo firmware, sin cambiar nada (ver Firmware). En el monitor serie cada una muestra su nombre (`Nodo: ImpactSense-XXXX`): anotalo en la cinta de cada placa.
 - [ ] Conectar el GY-521 con cables dupont, alimentado solo por USB y sin batería. En el monitor serie tiene que aparecer "Calibración completada" y, al golpear suave la mesa, "IMPACTO REGISTRADO".
-- [ ] Desde la app, conectar: tiene que aparecer el nodo con su sufijo (`_IZQ` o `_DER`).
+- [ ] Desde la app, conectar: el nodo tiene que aparecer en «Sensores» con su nombre (`ImpactSense-XXXX`). Con los dos nodos, la app pide un golpe en el sensor izquierdo para asignar los lados.
 
 **Etapa 1 — Energía**
 
@@ -192,7 +192,7 @@ Estas tres pruebas convierten los nodos nuevos en datos defendibles para la Tabl
 - Si es mayor, aplicá el factor de escala de la sección Firmware y repetí la prueba.
 - El valor final va en el paper como "sesgo entre nodos": es el mínimo de asimetría que el sistema puede distinguir.
 
-**2. Intercambio de piernas.** Dos corridas iguales (mismo recorrido, ritmo y calzado, al menos 10 minutos): en la primera, el nodo IZQ en la pierna izquierda; en la segunda, los nodos cambiados. La app etiqueta por nodo, así que con los dos índices (SI₁ y SI₂) se separan las dos causas:
+**2. Intercambio de piernas.** Dos corridas iguales (mismo recorrido, ritmo y calzado, al menos 10 minutos): en la primera, el nodo asignado como IZQ en la pierna izquierda; en la segunda, los nodos cambiados de pierna sin tocar «Invertir» ni «Asignar lados» en la app. Así las etiquetas siguen al nodo y no a la pierna, y con los dos índices (SI₁ y SI₂) se separan las dos causas:
 
 - Asimetría real entre piernas ≈ (SI₁ − SI₂) / 2
 - Sesgo de hardware ≈ (SI₁ + SI₂) / 2
@@ -217,13 +217,14 @@ Cuando tengas la placa soldada, medila (largo, ancho y alto, con la batería) y 
 
 ## Firmware
 
-**Flasheo de cada nodo.** El firmware es el mismo; solo cambia una línea de `firmware-nodo/src/config.h`.
+**Flasheo de cada nodo.** Los dos nodos llevan exactamente el mismo firmware: no hay que tocar `firmware-nodo/src/config.h`. Cada uno se anuncia con un nombre único sacado de su MAC, y la app decide cuál es el izquierdo.
 
 1. Interruptor en OFF y USB-C de la SuperMini conectado a la PC.
-2. Poner `#define NODE_SIDE "IZQ"` y subir con PlatformIO (Upload).
-3. Cambiar la placa, poner `#define NODE_SIDE "DER"` y subir de nuevo.
-4. Volver la línea a `"IZQ"` en el repo, que es el valor por defecto.
-5. Verificar desde la app que cada nodo aparezca con su sufijo correcto.
+2. Subir con PlatformIO (Upload). Si no sube, mantener apretado BOOT mientras se enchufa el USB.
+3. Abrir el monitor serie y anotar `Nodo: ImpactSense-XXXX` y `gravedad_base`. Sin el GY-521 conectado da 0,0000: es normal.
+4. Repetir con la otra placa.
+5. En la app, con los dos nodos encendidos: «Asignar lados» y un golpe en el sensor izquierdo (talón contra el piso o golpecitos con el dedo). Queda guardado en el teléfono. Si después cambiás los sensores de pierna, «Invertir».
+6. «Recalibrar» rehace la línea de base de gravedad con el nodo quieto. Tiene que dar entre 0,8 y 1,2 g.
 
 **Cambio recomendado: imprimir la calibración.** Después de `Serial.println("Calibración completada...")` en `main.cpp`, agregar:
 
@@ -246,9 +247,9 @@ Y en `main.cpp`, donde se calcula el impacto:
 float impacto_neto = abs(magnitud_total - gravedad_base) * FACTOR_ESCALA;
 ```
 
-Para el nodo DER, FACTOR\_ESCALA = PTA promedio del IZQ ÷ PTA promedio del DER, tomados del CSV de la prueba de concordancia. Si se aplica, hay que mencionarlo en el paper.
+El factor es del nodo, no del lado: se carga solo en el nodo que mide distinto, FACTOR\_ESCALA = PTA promedio del otro nodo ÷ PTA promedio de este, tomados del CSV de la prueba de concordancia. Si se aplica, hay que mencionarlo en el paper.
 
-Estado (19/11): los dos cambios ya están aplicados en el repo (commit e451b48). main.cpp imprime el lado del nodo y gravedad\_base, y config.h tiene FACTOR\_ESCALA = 1.0, que no altera nada hasta que la prueba de concordancia indique otro valor. Copia de esta guía en el repo: TFG-Telemetria-IoT/docs/guia-fabricacion-nodos.md.
+Estado (19/11): los dos cambios ya están aplicados en el repo (commit 0986810). main.cpp imprime el nombre del nodo y gravedad\_base (desde el 26/11 los nodos son intercambiables: mismo firmware, nombre ImpactSense-XXXX, lado asignado en la app y recalibración por BLE), y config.h tiene FACTOR\_ESCALA = 1.0, que no altera nada hasta que la prueba de concordancia indique otro valor. Copia de esta guía en el repo: TFG-Telemetria-IoT/docs/guia-fabricacion-nodos.md.
 
 ## Fuentes
 
